@@ -140,6 +140,7 @@ namespace DriftGame.Vehicle
         public float DriftAngleDeg { get; private set; }
         public bool IsDrifting { get; private set; }
         public bool IsHittingRevLimiter { get; private set; }
+        public bool IsShiftCutting => shiftTorqueCutTimer > 0f;
         public float RearSlipIntensity { get; private set; }
         public float RearWheelSpinRatio { get; private set; }
         public float SnowbankImpactIntensity { get; private set; }

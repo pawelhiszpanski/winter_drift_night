@@ -49,6 +49,7 @@ namespace DriftGame.Vehicle
         private float displayedRpm;
 
         private int cameraMode; // 0 = Cockpit (default), 1 = Hood, 2 = Chase
+        public bool IsExteriorCamera => cameraMode != 0;
         private Vector3 headOffset;
         private float headLookYaw;
         private float headRoll;
