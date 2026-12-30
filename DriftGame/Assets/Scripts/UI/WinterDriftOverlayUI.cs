@@ -116,9 +116,31 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Jazda i Drift   |   Spacja — Ręczny   |   R — Powrót na drogę   |   C — Kamera   |   L — Światła   |   F1 — Panel 12 Efektów",
+                    "W/S/A/D — Jazda i Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   M — Automat/Manual (Z/X)   |   R — Reset   |   C — Kamera   |   F1 — 12 Efektów",
                     hintStyle);
                 GUI.color = prev;
+            }
+
+            // Brief minimalist toast when toggling Auto/Manual transmission (M)
+            if (car != null && car.ModeNotificationTimer > 0f && !car.IsFailedOffTrack)
+            {
+                float alpha = Mathf.Clamp01(car.ModeNotificationTimer / 0.8f);
+                Color prev = GUI.color;
+                GUI.color = new Color(1f, 0.92f, 0.72f, alpha);
+                GUI.Label(new Rect(0f, 44f, Screen.width, 26f), car.ModeNotificationText, hintStyle);
+                GUI.color = prev;
+            }
+
+            // Minimalist gear badge in bottom-left ONLY when Manual mode is enabled
+            if (car != null && car.manualTransmission && !car.IsFailedOffTrack)
+            {
+                string gearStr = car.CurrentGear == -1 ? "R" : $"M{car.CurrentGear}";
+                Rect gRect = new Rect(22f, Screen.height - 54f, 64f, 34f);
+                Color prevBg = GUI.backgroundColor;
+                GUI.backgroundColor = new Color(0.04f, 0.06f, 0.10f, 0.72f);
+                GUI.Box(gRect, GUIContent.none, panelStyle);
+                GUI.backgroundColor = prevBg;
+                GUI.Label(gRect, gearStr, failureSubStyle);
             }
 
             // RAVE34-style off-track / snowbank breakthrough failure banner

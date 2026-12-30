@@ -226,11 +226,13 @@ namespace DriftGame.Vehicle
         {
             if (steeringWheelPivot != null)
             {
-                float wheelAngle = -car.NormalizedSteer * maxSteeringWheelVisualDeg;
+                // Full 450-degree BMW drift rack lock visually mirrors fast self-aligning counter-steer!
+                float visualLockDeg = Mathf.Max(maxSteeringWheelVisualDeg, 450f);
+                float wheelAngle = -car.NormalizedSteer * visualLockDeg;
                 steeringWheelPivot.localRotation = steeringBaseLocalRot * Quaternion.AngleAxis(wheelAngle, steeringLocalAxis);
             }
 
-            float needleSmooth = 1f - Mathf.Exp(-14f * dt);
+            float needleSmooth = 1f - Mathf.Exp(-16f * dt);
             displayedSpeedKmh = Mathf.Lerp(displayedSpeedKmh, car.SpeedKmh, needleSmooth);
             displayedRpm = Mathf.Lerp(displayedRpm, car.CurrentRpm, needleSmooth);
 
@@ -258,22 +260,23 @@ namespace DriftGame.Vehicle
                 // Smooth longitudinal G-force nod & off-road snowbank vibration (filtered to avoid 50Hz/60Hz beat jitter!)
                 float rawAccelLong = Mathf.Clamp((car.ForwardSpeedMs - lastForwardSpeed) / dt, -14f, 14f);
                 lastForwardSpeed = car.ForwardSpeedMs;
-                smoothedAccelLong = Mathf.Lerp(smoothedAccelLong, rawAccelLong, 1f - Mathf.Exp(-6f * dt));
+                smoothedAccelLong = Mathf.Lerp(smoothedAccelLong, rawAccelLong, 1f - Mathf.Exp(-6.5f * dt));
 
                 float snowJitter = 0f;
-                if (car.SnowbankImpactIntensity > 0.16f && car.SpeedKmh > 8f)
+                if (car.SnowbankImpactIntensity > 0.14f && car.SpeedKmh > 8f)
                 {
-                    snowJitter = (Mathf.PerlinNoise(Time.time * 20f, 1.3f) - 0.5f) * 0.018f * car.SnowbankImpactIntensity;
+                    snowJitter = (Mathf.PerlinNoise(Time.time * 22f, 1.3f) - 0.5f) * 0.022f * car.SnowbankImpactIntensity;
                 }
 
+                // Tactile lateral driver head inertia during sideways drifts + longitudinal brake/throttle nod
                 Vector3 targetOffset = new Vector3(
-                    Mathf.Clamp(-car.DriftAngleDeg * 0.00045f, -0.024f, 0.024f),
+                    Mathf.Clamp(-car.DriftAngleDeg * 0.00065f, -0.032f, 0.032f),
                     snowJitter,
-                    Mathf.Clamp(-smoothedAccelLong * 0.0011f, -0.016f, 0.015f)
+                    Mathf.Clamp(-smoothedAccelLong * 0.0014f, -0.020f, 0.018f)
                 );
-                headOffset = Vector3.Lerp(headOffset, targetOffset, 1f - Mathf.Exp(-11f * dt));
+                headOffset = Vector3.Lerp(headOffset, targetOffset, 1f - Mathf.Exp(-10f * dt));
 
-                // Subtle natural driver glance toward drift direction + manual Q/E peek
+                // RAVE34-style natural drift apex glance (looks smoothly toward direction of travel during sideways slides!) + Q/E manual peek
                 float manualPeek = 0f;
                 var kb = Keyboard.current;
                 if (kb != null)
@@ -282,12 +285,15 @@ namespace DriftGame.Vehicle
                     if (kb.eKey.isPressed) manualPeek += 34f;
                 }
 
-                float driftGlance = car.IsDrifting ? Mathf.Clamp(car.DriftAngleDeg * 0.20f, -9f, 9f) : 0f;
-                headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-7.5f * dt));
-                headRoll = Mathf.Lerp(headRoll, Mathf.Clamp(-car.DriftAngleDeg * 0.04f, -1.8f, 1.8f), 1f - Mathf.Exp(-8f * dt));
+                float driftGlance = car.SpeedKmh > 14f
+                    ? Mathf.Clamp(car.DriftAngleDeg * 0.34f, -16.5f, 16.5f)
+                    : 0f;
+                headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-6.8f * dt));
+                headRoll = Mathf.Lerp(headRoll, Mathf.Clamp(-car.DriftAngleDeg * 0.055f, -2.6f, 2.6f), 1f - Mathf.Exp(-7.5f * dt));
+                float pitchNod = Mathf.Clamp(-smoothedAccelLong * 0.09f, -1.0f, 1.2f);
 
                 mainCamera.transform.position = cockpitEyeAnchor.TransformPoint(headOffset + seatUserAdjust);
-                mainCamera.transform.rotation = cockpitEyeAnchor.rotation * Quaternion.Euler(3.4f, headLookYaw, headRoll);
+                mainCamera.transform.rotation = cockpitEyeAnchor.rotation * Quaternion.Euler(3.4f + pitchNod, headLookYaw, headRoll);
                 // Keep cockpit FOV steady at 59 deg so gauges stay large, crisp, and legible at all speeds!
                 mainCamera.fieldOfView = 59f;
             }
@@ -307,13 +313,13 @@ namespace DriftGame.Vehicle
                 if (carRb != null)
                 {
                     Vector3 velFlat = Vector3.ProjectOnPlane(carRb.linearVelocity, Vector3.up);
-                    // Only lean chase camera into drift velocity when moving FORWARD (never antipodal when reversing!)
-                    if (car.ForwardSpeedMs > 3.0f && velFlat.sqrMagnitude > 9f)
+                    // Lean chase camera nicely into drift velocity when moving FORWARD so big sideways angles look dramatic!
+                    if (car.ForwardSpeedMs > 2.8f && velFlat.sqrMagnitude > 8f)
                     {
                         Vector3 velDirFlat = velFlat.normalized;
-                        if (Vector3.Dot(carFwdFlat, velDirFlat) > 0.25f)
+                        if (Vector3.Dot(carFwdFlat, velDirFlat) > 0.15f)
                         {
-                            targetLookFwd = Vector3.Slerp(carFwdFlat, velDirFlat, 0.42f).normalized;
+                            targetLookFwd = Vector3.Slerp(carFwdFlat, velDirFlat, 0.56f).normalized;
                         }
                     }
                 }
@@ -325,10 +331,10 @@ namespace DriftGame.Vehicle
                 }
                 else
                 {
-                    chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-8.5f * dt)).normalized;
+                    chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-7.5f * dt)).normalized;
                 }
 
-                Vector3 desiredPos = transform.position - chaseLookDir * 5.6f + Vector3.up * 2.05f;
+                Vector3 desiredPos = transform.position - chaseLookDir * 5.65f + Vector3.up * 2.02f;
                 mainCamera.transform.position = Vector3.SmoothDamp(mainCamera.transform.position, desiredPos, ref chaseSmoothVel, 0.085f);
                 Vector3 lookTarget = transform.position + Vector3.up * 0.9f;
                 Vector3 toCar = lookTarget - mainCamera.transform.position;

@@ -17,6 +17,7 @@ namespace DriftGame.Vehicle
         private double phase1;
         private double phase2;
         private double subPhase;
+        private double limiterPhase;
         private uint rngState = 0x12345678u;
         private float lowPassEngine;
         private float lowPassSnow;
@@ -27,6 +28,7 @@ namespace DriftGame.Vehicle
         private volatile float snapThrottle;
         private volatile float snapSnowSlip;
         private volatile float snapBankCrunch;
+        private volatile int snapRevLimiter;
 
         private void Awake()
         {
@@ -48,6 +50,7 @@ namespace DriftGame.Vehicle
             snapThrottle = car.ThrottleInput;
             snapSnowSlip = car.RearSlipIntensity;
             snapBankCrunch = car.SnowbankImpactIntensity;
+            snapRevLimiter = car.IsHittingRevLimiter ? 1 : 0;
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -56,6 +59,7 @@ namespace DriftGame.Vehicle
             float throttle = snapThrottle;
             float slip = snapSnowSlip;
             float crunch = snapBankCrunch;
+            bool revLim = snapRevLimiter != 0;
             float vol = masterVolume;
 
             // V8 firing frequency = (RPM / 60) * 4 cylinders per rev
@@ -63,6 +67,7 @@ namespace DriftGame.Vehicle
             double inc1 = baseFreq / sampleRate;
             double inc2 = (baseFreq * 2.005) / sampleRate;
             double incSub = (baseFreq * 0.5) / sampleRate;
+            double limInc = 13.5 / sampleRate; // Crisp ~13.5 Hz BMW V8 redline stutter
 
             for (int i = 0; i < data.Length; i += channels)
             {
@@ -72,25 +77,29 @@ namespace DriftGame.Vehicle
                 if (phase2 >= 1.0) phase2 -= 1.0;
                 subPhase += incSub;
                 if (subPhase >= 1.0) subPhase -= 1.0;
+                limiterPhase += limInc;
+                if (limiterPhase >= 1.0) limiterPhase -= 1.0;
 
-                // Warm V8 cross-plane pulse + sub harmonic, muffled by BMW cabin insulation
+                float limCut = (revLim && limiterPhase > 0.55) ? 0.28f : 1.0f;
+
+                // Warm V8 cross-plane pulse + sub harmonic + load grit, muffled by BMW cabin insulation
                 float s1 = Mathf.Sin((float)(phase1 * 6.2831853));
                 float s2 = Mathf.Sin((float)(phase2 * 6.2831853));
                 float saw = (float)(phase1 * 2.0 - 1.0);
                 float sub = Mathf.Sin((float)(subPhase * 6.2831853));
 
-                float rawEngine = (s1 * 0.48f + s2 * 0.32f + saw * (0.14f + throttle * 0.22f) + sub * 0.34f);
-                rawEngine = (float)System.Math.Tanh(rawEngine * (1.2f + throttle * 1.1f));
-                lowPassEngine += 0.085f * (rawEngine - lowPassEngine);
+                float rawEngine = (s1 * 0.46f + s2 * 0.34f + saw * (0.14f + throttle * 0.26f) + sub * 0.36f) * limCut;
+                rawEngine = (float)System.Math.Tanh(rawEngine * (1.25f + throttle * 1.15f));
+                lowPassEngine += (0.075f + throttle * 0.03f) * (rawEngine - lowPassEngine);
 
-                // White noise filtered into snowy tire hiss & deep snowbank crunch
+                // White noise filtered into snowy tire roost hiss & deep snowbank crunch
                 rngState = rngState * 1664525u + 1013904223u;
                 float white = ((rngState & 0xFFFF) / 32768f) - 1f;
-                float cutoff = Mathf.Lerp(0.06f, 0.22f, crunch);
+                float cutoff = Mathf.Lerp(0.06f, 0.24f, Mathf.Max(crunch, slip * 0.65f));
                 lowPassSnow += cutoff * (white - lowPassSnow);
-                float snowSample = lowPassSnow * (slip * 0.42f + crunch * 0.85f);
+                float snowSample = lowPassSnow * (slip * 0.52f + crunch * 0.88f);
 
-                float sample = (lowPassEngine * (0.55f + throttle * 0.45f) + snowSample) * vol;
+                float sample = (lowPassEngine * (0.52f + throttle * 0.48f) + snowSample) * vol;
                 for (int c = 0; c < channels; c++)
                 {
                     data[i + c] = sample;

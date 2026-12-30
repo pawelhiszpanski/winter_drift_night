@@ -980,6 +980,7 @@ namespace DriftGame.Editor
 
             // 5. Rig the Steering Wheel around its true tilted steering column axis
             cockpitCtrl.steeringWheelPivot = RigSteeringWheelPivot(visualRoot.transform, bmwInstance.transform, out Bounds steeringRimBounds);
+            cockpitCtrl.maxSteeringWheelVisualDeg = 450f;
 
             // 6. Rig the Speedometer & Tachometer 3D Needles (plus their center hub caps) around exact dial pivots & dial face normal
             cockpitCtrl.speedNeedlePivot = RigGaugeNeedlePivot(visualRoot.transform, bmwInstance.transform, "speed_min_gauge_needle", "speed_min_plastic", "SpeedNeedlePivot");
