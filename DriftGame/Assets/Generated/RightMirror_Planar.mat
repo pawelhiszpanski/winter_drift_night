@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: RightMirror_Planar
+  m_Shader: {fileID: 4800000, guid: be7279c36637310489498a0d0c07e80f, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Exposure: 1.2
+    - _FlipX: 1
+    - _UseObjectSpaceProjection: 1
+    m_Colors:
+    - _MirrorCenterOS: {r: -0.93722665, g: 0.86427474, b: -0.41492525, a: 1}
+    - _MirrorRightOS: {r: -5.6427474, g: 5.5475684e-14, b: 0.0000008520312, a: 0}
+    - _MirrorTint: {r: 0.86, g: 0.93, b: 1, a: 1}
+    - _MirrorUpOS: {r: 2.8307685e-14, g: 8.761035, b: -0.000000382957, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
