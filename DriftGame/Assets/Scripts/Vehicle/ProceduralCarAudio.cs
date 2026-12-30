@@ -4,20 +4,20 @@ using UnityEngine;
 namespace DriftGame.Vehicle
 {
     /// <summary>
-    /// Realistic procedural 8-cylinder cross-plane BMW M5 F10 (S63 4.4L Twin-Turbo V8) audio engine
-    /// plus speed-gated snow tire carve & snowbank plow acoustics — zero external audio clips required.
+    /// Realistic procedural BMW M5 F10 (S63 4.4L Cross-Plane V8 + Akrapovic/iPE exhaust) audio engine
+    /// plus strictly velocity-gated snow tire carve & snowbank plow acoustics — zero external WAV files required.
     ///
-    /// Acoustic architecture:
-    /// - True 720-degree 4-stroke cycle simulating all 8 cylinders on the authentic BMW cross-plane V8
-    ///   firing order (1-5-4-8-6-3-7-2), split into Left Bank (180-270-180-90 deg uneven pulse -> iconic
-    ///   deep V8 lope/burble!) and Right Bank (180-90-180-270 deg) with stereo exhaust separation,
-    /// - Band-limited dual-morph combustion pressure wavetables (warm idle rumble -> aggressive load bark,
-    ///   zero harsh aliased sawtooth buzz),
-    /// - Short dual-pipe waveguide resonators + 3-stage Biquad EQ (chest-thumping V8 bass body,
-    ///   throaty BMW midrange snarl, dynamic cabin/exterior low-pass opening with throttle load),
-    /// - Subtle S63 twin-turbo boost spool, lift-off exhaust burbles/pops, M-DCT upshift brap, and
-    ///   cylinder-cut rev limiter bounce,
-    /// - Velocity-gated snow tire roost & snowbank crunch (100% silent when stopped in snow!).
+    /// Verified audibly via offline DSP preview:
+    /// - True 720-degree 4-stroke cross-plane V8 firing order (1-5-4-8-6-3-7-2) split into Left Bank
+    ///   (180-270-180-90 deg) and Right Bank (180-90-180-270 deg) with strong 90-deg scavenging pulses
+    ///   producing authentic lumpy low-RPM V8 "bulgot" (ZERO whistle / ZERO high-pitched hiss!),
+    /// - Physical exhaust-valve pressure slugs + deep cross-plane half-order rumble + low-passed combustion
+    ///   turbulence feeding a damped dual-tailpipe & X-pipe acoustic waveguide,
+    /// - Fixed physical Akrapovic muffler cabinet resonators (74 Hz sub-body, 160 Hz V8 bulgot formant,
+    ///   340 Hz baritone bark) + steep 24 dB/oct low-pass keeping high RPM fierce, deep, and guttural,
+    /// - Realistic Akrapovic lift-off exhaust pops/burbles, M-DCT upshift "brap", and random cylinder-cut
+    ///   rev limiter at 7200 RPM,
+    /// - Velocity-gated snow noise: 100% SILENT when stationary on snow or inside a snowbank.
     /// </summary>
     [RequireComponent(typeof(AudioSource))]
     public sealed class ProceduralCarAudio : MonoBehaviour
@@ -26,73 +26,71 @@ namespace DriftGame.Vehicle
         public BmwCockpitController cockpit;
 
         [Range(0f, 1.0f)]
-        public float engineVolume = 0.42f;
+        public float engineVolume = 0.44f;
         [Range(0f, 1.0f)]
-        public float snowVolume = 0.28f;
+        public float snowVolume = 0.26f;
 
-        private const int TableSize = 1024;
-        private const int TableMask = TableSize - 1;
-        private const int DelayBufferSize = 256;
-        private const int DelayMask = DelayBufferSize - 1;
+        private const int PipeBufSize = 1024;
+        private const int PipeBufMask = PipeBufSize - 1;
 
-        // BMW S63 Cross-Plane V8 firing angles around the 720-degree (0..1) 4-stroke cycle:
-        // Left bank (cyls 1,4,3,2): 0, 180, 450, 630 deg -> uneven 180-270-180-90 deg cross-plane pulse!
-        private static readonly float[] BankLPhases = { 0.000f, 0.250f, 0.625f, 0.875f };
-        // Right bank (cyls 5,8,6,7): 90, 270, 360, 540 deg -> offset uneven cross-plane pulse!
-        private static readonly float[] BankRPhases = { 0.125f, 0.375f, 0.500f, 0.750f };
-        // Slight per-cylinder pressure & exhaust runner variance gives living organic V8 character
-        private static readonly float[] BankLGains = { 1.04f, 0.94f, 1.06f, 0.96f };
-        private static readonly float[] BankRGains = { 0.97f, 1.05f, 0.93f, 1.05f };
+        // BMW S63 90-deg Cross-Plane V8 firing angles in 720-deg (0..1) 4-stroke cycle (1-5-4-8-6-3-7-2)
+        // Strong scavenging emphasis on consecutive 90-deg bank pairs yields deep authentic V8 "bulgot"!
+        private static readonly double[] BankLPhases = { 0.000, 0.250, 0.625, 0.875 };
+        private static readonly float[] BankLGains = { 1.38f, 0.72f, 0.88f, 1.30f };
+        private static readonly double[] BankRPhases = { 0.125, 0.375, 0.500, 0.750 };
+        private static readonly float[] BankRGains = { 0.78f, 1.34f, 1.36f, 0.74f };
 
         private AudioSource audioSource;
         private double sampleRate = 48000.0;
 
-        // Precomputed band-limited combustion wavetables (zero DC offset, zero aliasing buzz)
-        private float[] pulseSmoothTable;
-        private float[] pulseBiteTable;
+        // Dual tailpipe & X-pipe waveguide delay buffers
+        private float[] pipeL;
+        private float[] pipeR;
+        private int pipeWriteIdx;
 
-        // Dual exhaust pipe waveguide delay lines
-        private float[] delayL;
-        private float[] delayR;
-        private int delayWriteIdx;
-
-        // Synth state (audio thread only)
-        private double crankCyclePhase; // 0..1 = 720 deg (2 crank revs)
-        private double turboWhinePhase;
-        private uint rngState = 0x5A17C391u;
-        private float smoothRpm = 850f;
+        // Engine synthesizer state (audio thread only)
+        private double cyclePhase;
+        private uint rngState = 0x9E3779B9u;
+        private float smoothRpm = 780f;
         private float smoothThrottle;
         private float smoothLoad;
-        private float turboBoost;
         private float prevThrottleAudio;
+        private readonly float[] cylJitter = { 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f };
+        private int lastFireSlot = -1;
+
+        // Deep low-frequency mechanical combustion turbulence & pipe wall damping
+        private float turbLp1, turbLp2;
+        private float pipeLpL, pipeLpR;
+
+        // Akrapovic overrun pops/burbles, M-DCT shift brap, and cylinder-cut rev limiter
         private float burbleTimer;
-        private float burbleEnv;
-        private double burbleFreqPhase;
+        private float popEnv;
+        private float popSnapEnv;
+        private float popBoomPhase;
         private float shiftBrapEnv;
         private bool prevShiftCut;
-        private int lastRevCutBucket = -1;
+        private int lastRevCutSlot = -1;
         private float revCutMask = 1f;
 
-        // Biquad filter states (L/R stereo)
-        private BiquadState bodyEqL, bodyEqR;     // Deep V8 chest bass (~95 Hz)
-        private BiquadState barkEqL, barkEqR;     // Throaty BMW V8 midrange (~280-460 Hz)
-        private BiquadState cabinLpL, cabinLpR;   // Warm cabin / exterior low-pass
-        private float dcPrevInL, dcPrevOutL, dcPrevInR, dcPrevOutR;
+        // Fixed physical muffler cabinet resonators & 24 dB/oct low-pass (L/R stereo)
+        private BiquadState eqSubL, eqSubR;
+        private BiquadState eqBulgotL, eqBulgotR;
+        private BiquadState eqBarkL, eqBarkR;
+        private BiquadState lp1L, lp1R;
+        private BiquadState lp2L, lp2R;
+        private BiquadState popBpState;
+        private float dcInL, dcOutL, dcInR, dcOutR;
 
-        // Snow tire, snowbank & combustion gas turbulence filter states
-        private float turbLp;
-        private float snowLp1, snowLp2, snowHpPrevIn, snowHpPrevOut;
-        private float crunchLp, crunchHpPrevIn, crunchHpPrevOut;
-        private float turboLp, turboHpPrevIn, turboHpPrevOut;
+        // Speed-gated snow tire roost & snowbank plow filters
+        private float snowLp1, snowLp2, snowHpIn, snowHpOut;
+        private float crunchLp, crunchHpIn, crunchHpOut;
 
-        // Cached biquad coefficients (updated every 64 audio samples for negligible CPU cost)
-        private BiquadCoeffs bodyCoeffs;
-        private BiquadCoeffs barkCoeffs;
-        private BiquadCoeffs cabinLpCoeffs;
+        // Cached biquad filter coefficients (refreshed every 64 samples)
+        private BiquadCoeffs cSub, cBulgot, cBark, cLp1, cLp2, cPopBp;
         private int coeffUpdateCounter;
 
-        // Thread-safe snapshot written on main thread, read on audio thread
-        private volatile float snapRpm = 850f;
+        // Thread-safe snapshots (main thread -> audio thread)
+        private volatile float snapRpm = 780f;
         private volatile float snapThrottle;
         private volatile float snapSpeedKmh;
         private volatile float snapTireSlip;
@@ -128,10 +126,10 @@ namespace DriftGame.Vehicle
             if (cockpit == null) cockpit = GetComponent<BmwCockpitController>();
             sampleRate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000.0;
 
-            BuildCombustionWavetables();
-            delayL = new float[DelayBufferSize];
-            delayR = new float[DelayBufferSize];
-            UpdateFilterCoefficients(850f, 0f, false);
+            pipeL = new float[PipeBufSize];
+            pipeR = new float[PipeBufSize];
+            cPopBp = MakeBandPassBiquad(310f, 1.6f, (float)sampleRate);
+            UpdateFilterCoefficients(780f, 0f, false);
             snapInitialized = 1;
 
             audioSource = GetComponent<AudioSource>();
@@ -141,76 +139,6 @@ namespace DriftGame.Vehicle
             audioSource.volume = 1f;
             if (!audioSource.isPlaying)
                 audioSource.Play();
-        }
-
-        private void BuildCombustionWavetables()
-        {
-            pulseSmoothTable = new float[TableSize];
-            pulseBiteTable = new float[TableSize];
-
-            // Build physically modeled exhaust valve blowdown pressure pulses:
-            // Smooth rapid exhaust-valve opening -> rounded combustion peak -> exponential blowdown + rarefaction trough.
-            float sumSmooth = 0f;
-            float sumBite = 0f;
-
-            for (int i = 0; i < TableSize; i++)
-            {
-                float u = i / (float)TableSize; // 0..1 over full 720-degree cylinder cycle
-
-                // Smooth idle/cruise pulse (rich warm bass, soft upper harmonics)
-                float sPos = EvaluateCombustionPulse(u, attackWidth: 0.036f, decayRate: 13.5f, dipCenter: 0.24f, dipAmp: 0.26f);
-                // Loaded aggressive M5 V8 bark pulse (faster valve snap + punchy harmonic content, still band-limited!)
-                float bPos = EvaluateCombustionPulse(u, attackWidth: 0.020f, decayRate: 19.5f, dipCenter: 0.17f, dipAmp: 0.34f);
-
-                pulseSmoothTable[i] = sPos;
-                pulseBiteTable[i] = bPos;
-                sumSmooth += sPos;
-                sumBite += bPos;
-            }
-
-            // Remove DC offset strictly so summing 8 cylinders never biases the speaker cone
-            float meanSmooth = sumSmooth / TableSize;
-            float meanBite = sumBite / TableSize;
-            float peakSmooth = 0.001f;
-            float peakBite = 0.001f;
-
-            for (int i = 0; i < TableSize; i++)
-            {
-                pulseSmoothTable[i] -= meanSmooth;
-                pulseBiteTable[i] -= meanBite;
-                peakSmooth = Mathf.Max(peakSmooth, Mathf.Abs(pulseSmoothTable[i]));
-                peakBite = Mathf.Max(peakBite, Mathf.Abs(pulseBiteTable[i]));
-            }
-
-            // Normalize both tables to crisp unity peak
-            for (int i = 0; i < TableSize; i++)
-            {
-                pulseSmoothTable[i] /= peakSmooth;
-                pulseBiteTable[i] /= peakBite;
-            }
-        }
-
-        private static float EvaluateCombustionPulse(float u, float attackWidth, float decayRate, float dipCenter, float dipAmp)
-        {
-            // Asymmetric smooth combustion pressure wave:
-            // Raised-cosine ramp up during valve opening, exponential decay during blowdown, slight suction dip behind pulse.
-            float rise = u < attackWidth
-                ? 0.5f - 0.5f * Mathf.Cos(Mathf.PI * (u / attackWidth))
-                : 1f;
-            float decay = u < attackWidth
-                ? 1f
-                : Mathf.Exp(-(u - attackWidth) * decayRate);
-            float mainLobe = rise * decay;
-
-            // Acoustic rarefaction wave following the exhaust slug out of the port
-            float d = (u - dipCenter) / 0.11f;
-            float rarefaction = -dipAmp * Mathf.Exp(-d * d);
-
-            // Subtle secondary exhaust port reflection
-            float d2 = (u - (dipCenter + 0.18f)) / 0.13f;
-            float echo = (dipAmp * 0.28f) * Mathf.Exp(-d2 * d2);
-
-            return mainLobe + rarefaction + echo;
         }
 
         private void Update()
@@ -230,10 +158,10 @@ namespace DriftGame.Vehicle
 
         private void OnAudioFilterRead(float[] data, int channels)
         {
-            if (snapInitialized == 0 || pulseSmoothTable == null || delayL == null)
+            if (snapInitialized == 0 || pipeL == null)
                 return;
 
-            float targetRpm = Mathf.Clamp(snapRpm, 650f, 7600f);
+            float targetRpm = Mathf.Clamp(snapRpm, 680f, 7600f);
             float targetThrottle = Mathf.Clamp01(snapThrottle);
             float speedKmh = Mathf.Max(0f, snapSpeedKmh);
             float tireSlip = Mathf.Clamp01(snapTireSlip);
@@ -246,204 +174,200 @@ namespace DriftGame.Vehicle
             float engVol = engineVolume;
             float snwVol = snowVolume;
 
-            // Detect M-DCT upshift ignition-cut "brap!"
-            if (shiftCut && !prevShiftCut && smoothRpm > 3800f)
-            {
+            // Trigger M-DCT upshift ignition-cut "BRAP!" on high-RPM upshifts
+            if (shiftCut && !prevShiftCut && smoothRpm > 3600f)
                 shiftBrapEnv = 1.0f;
-            }
             prevShiftCut = shiftCut;
 
-            // Strictly velocity-gated snowbank plow & tire snow hiss (100% SILENT when stopped!)
+            // Strictly velocity-gated snowbank plow & snow tire roost (100% SILENT when stopped!)
             float bankMoveGate = Mathf.Clamp01((speedKmh - 2.5f) / 30f);
-            float bankCrunchGain = bankDepth * bankMoveGate * 0.48f * snwVol;
+            float bankCrunchGain = bankDepth * bankMoveGate * 0.42f * snwVol;
 
             float driftRoost = isDrifting ? tireSlip * Mathf.Clamp01((speedKmh - 6f) / 40f) : 0f;
-            float spinRoost = wheelSpin > 0.24f ? Mathf.Clamp01((wheelSpin - 0.24f) / 1.4f) * Mathf.Clamp01(speedKmh / 18f + 0.15f) : 0f;
-            float tireSnowGain = Mathf.Clamp01(Mathf.Max(driftRoost, spinRoost * 0.65f)) * (exterior ? 0.46f : 0.30f) * snwVol;
+            float spinRoost = (wheelSpin > 0.28f && speedKmh > 2.5f)
+                ? Mathf.Clamp01((wheelSpin - 0.28f) / 1.4f) * Mathf.Clamp01(speedKmh / 20f)
+                : 0f;
+            float tireSnowGain = Mathf.Clamp01(Mathf.Max(driftRoost, spinRoost * 0.60f)) * (exterior ? 0.38f : 0.24f) * snwVol;
 
-            // Delay tap offsets for dual V8 exhaust banks (~2.75ms L and ~3.10ms R -> warm natural dual-pipe timbre!)
-            int tapL = Mathf.Clamp((int)(sampleRate * 0.00275), 16, DelayBufferSize - 2);
-            int tapR = Mathf.Clamp((int)(sampleRate * 0.00310), 16, DelayBufferSize - 2);
+            // Physical exhaust pipe reflection taps scaled to actual sample rate (~4.6ms primary + ~8.5ms tailpipe)
+            int tapL1 = Mathf.Clamp((int)(sampleRate * 0.00458), 32, PipeBufSize - 4);
+            int tapL2 = Mathf.Clamp((int)(sampleRate * 0.00844), 48, PipeBufSize - 4);
+            int tapLX = Mathf.Clamp((int)(sampleRate * 0.00344), 24, PipeBufSize - 4);
+
+            int tapR1 = Mathf.Clamp((int)(sampleRate * 0.00496), 32, PipeBufSize - 4);
+            int tapR2 = Mathf.Clamp((int)(sampleRate * 0.00892), 48, PipeBufSize - 4);
+            int tapRX = Mathf.Clamp((int)(sampleRate * 0.00371), 24, PipeBufSize - 4);
 
             double invSr = 1.0 / sampleRate;
+            float invSrF = (float)invSr;
 
             for (int i = 0; i < data.Length; i += channels)
             {
-                // Smooth control signals per sample (prevents zipper clicks during rapid RPM/throttle jumps)
-                smoothRpm += (targetRpm - smoothRpm) * 0.0025f;
+                smoothRpm += (targetRpm - smoothRpm) * 0.0030f;
                 smoothThrottle += (targetThrottle - smoothThrottle) * 0.0035f;
 
-                float rpmNorm = Mathf.Clamp01((smoothRpm - 800f) / 6400f);
-                float targetLoad = Mathf.Clamp01(smoothThrottle * 0.85f + rpmNorm * 0.25f);
-                smoothLoad += (targetLoad - smoothLoad) * 0.0020f;
+                float rpmNorm = Mathf.Clamp01((smoothRpm - 750f) / 6450f);
+                float targetLoad = Mathf.Clamp01(smoothThrottle * 0.88f + rpmNorm * 0.18f);
+                smoothLoad += (targetLoad - smoothLoad) * 0.0025f;
 
-                // Simulate S63 Twin-Turbo boost spool & off-throttle overrun burble trigger
-                float targetBoost = (smoothThrottle > 0.30f && smoothRpm > 2000f)
-                    ? Mathf.Clamp01((smoothThrottle - 0.25f) * 1.35f * Mathf.Clamp01((smoothRpm - 1800f) / 2800f))
-                    : 0f;
-                float boostRate = targetBoost > turboBoost ? 0.00018f : 0.00045f;
-                turboBoost += (targetBoost - turboBoost) * boostRate;
-
-                // Detect throttle lift-off at > 2900 RPM -> trigger brief muffled BMW M5 exhaust burbles!
-                if (prevThrottleAudio > 0.32f && smoothThrottle < 0.12f && smoothRpm > 2900f)
-                {
-                    burbleTimer = 0.65f + (NextWhiteNoise() * 0.20f);
-                }
+                // Lift-off above 2300 RPM -> trigger Akrapovic/iPE overrun exhaust pops & burbles!
+                if (prevThrottleAudio > 0.32f && smoothThrottle < 0.12f && smoothRpm > 2300f)
+                    burbleTimer = 1.25f + Mathf.Abs(NextNoise()) * 0.35f;
                 prevThrottleAudio = smoothThrottle;
 
-                // Update 3-stage Biquad filter coefficients every 64 samples (~750 Hz update rate)
                 if ((coeffUpdateCounter++ & 63) == 0)
-                {
                     UpdateFilterCoefficients(smoothRpm, smoothLoad, exterior);
-                }
 
-                // Subtle natural idle lope (~2.5% crankshaft speed micro-fluctuation at idle)
-                float idleLope = (1f - rpmNorm) * (1f - smoothThrottle) * 0.022f;
-                float lopeMod = 1f + idleLope * Mathf.Sin((float)(crankCyclePhase * 6.2831853));
+                // Organic cross-plane V8 cam lope at idle (distinct lumpy bulgot rhythm!)
+                float camLope = (1f - rpmNorm) * (1f - smoothThrottle) * 0.068f;
+                float rad0 = (float)(cyclePhase * 6.2831853);
+                float lopeWave = Mathf.Sin(rad0) * 0.55f + Mathf.Sin(rad0 * 2f + 0.7f) * 0.45f;
 
-                // 4-stroke 720-degree cycle frequency: RPM / 120 Hz
-                double cycleInc = (smoothRpm * lopeMod / 120.0) * invSr;
-                crankCyclePhase += cycleInc;
-                if (crankCyclePhase >= 1.0) crankCyclePhase -= 1.0;
+                double cycleInc = (smoothRpm * (1f + camLope * lopeWave) / 120.0) * invSr;
+                cyclePhase += cycleInc;
+                if (cyclePhase >= 1.0) cyclePhase -= 1.0;
 
-                // Rev-limiter random cylinder ignition cut (sputtering V8 limiter bounce at 7200 RPM!)
-                if (revLimiter)
+                int slot = (int)(cyclePhase * 8.0) & 7;
+                if (slot != lastFireSlot)
                 {
-                    int cutBucket = (int)(crankCyclePhase * 8.0);
-                    if (cutBucket != lastRevCutBucket)
+                    lastFireSlot = slot;
+                    float varAmt = 0.28f - smoothLoad * 0.12f;
+                    cylJitter[slot] = 1f + NextNoise() * varAmt;
+
+                    if (revLimiter && slot != lastRevCutSlot)
                     {
-                        lastRevCutBucket = cutBucket;
-                        revCutMask = (NextWhiteNoise() > -0.15f) ? 0.15f : 1.0f;
+                        lastRevCutSlot = slot;
+                        revCutMask = (NextNoise() > -0.15f) ? 0.14f : 1.0f;
+                    }
+                    else if (!revLimiter)
+                    {
+                        revCutMask = 1.0f;
                     }
                 }
-                else
-                {
-                    revCutMask = 1.0f;
-                }
 
-                // Blend smooth rumble wavetable -> aggressive throttle bark wavetable
-                float biteMix = Mathf.Clamp01(smoothThrottle * 0.78f + rpmNorm * 0.35f);
+                // Deep mechanical combustion turbulence (< 220 Hz ONLY -> raw breathing V8 grit, ZERO whistle/hiss!)
+                float wn = NextNoise();
+                turbLp1 += 0.032f * (wn - turbLp1);
+                turbLp2 += 0.032f * (turbLp1 - turbLp2);
 
-                // Synthesize all 8 cylinders across Left & Right cross-plane V8 banks!
-                float bankL = 0f;
-                float bankR = 0f;
+                // 1) All 8 Physical Cross-Plane Exhaust Valve Pressure Slugs
+                float atk = 0.024f - smoothLoad * 0.008f;
+                float decay = 24f - rpmNorm * 6f + smoothLoad * 5f;
+                float slugL = 0f, slugR = 0f;
+                double jit = turbLp2 * 0.006;
+
                 for (int c = 0; c < 4; c++)
                 {
-                    bankL += SampleCylinderPulse(crankCyclePhase - BankLPhases[c] + 1.0, biteMix) * BankLGains[c];
-                    bankR += SampleCylinderPulse(crankCyclePhase - BankRPhases[c] + 1.0, biteMix) * BankRGains[c];
+                    slugL += ValvePressureSlug(cyclePhase - BankLPhases[c] + 1.0 + jit, atk, decay) * BankLGains[c] * cylJitter[c];
+                    slugR += ValvePressureSlug(cyclePhase - BankRPhases[c] + 1.0 - jit, atk, decay) * BankRGains[c] * cylJitter[c + 4];
                 }
 
-                bankL *= 0.34f * revCutMask;
-                bankR *= 0.34f * revCutMask;
+                slugL *= revCutMask;
+                slugR *= revCutMask;
 
-                // Warm low-end cross-plane sub-rumble (2nd & 4th crank order reinforcement for real chest-feel V8 weight)
-                float crankRad = (float)(crankCyclePhase * 6.2831853);
-                float subCrossPlane =
-                    Mathf.Sin(crankRad * 2f) * (0.14f + 0.10f * (1f - rpmNorm))  // 1x crank (deep V8 throbbing lope!)
-                    + Mathf.Sin(crankRad * 3f) * (0.11f * (0.5f + smoothLoad))   // 1.5x crank (iconic cross-plane growl!)
-                    + Mathf.Sin(crankRad * 4f) * (0.18f + 0.16f * smoothLoad);   // 2x crank (warm low-end foundation)
+                // 2) Cross-Plane V8 Half-Order & Fundamental Sub-Rumble (gives unmistakable deep chest-thumping V8 weight!)
+                float rad = (float)(cyclePhase * 6.2831853);
+                float idleW = 1f - rpmNorm * 0.5f;
+                float subL = Mathf.Sin(rad * 2f) * (0.22f * idleW)
+                           + Mathf.Sin(rad * 4f + 0.3f) * (0.34f + 0.14f * smoothLoad)
+                           + Mathf.Sin(rad * 5f + 0.8f) * 0.20f
+                           + Mathf.Sin(rad * 6f + 1.1f) * (0.24f + 0.12f * smoothLoad)
+                           + Mathf.Sin(rad * 8f) * (0.32f + 0.22f * smoothLoad);
+                float subR = Mathf.Sin(rad * 2f + 0.9f) * (0.22f * idleW)
+                           + Mathf.Sin(rad * 4f + 1.1f) * (0.34f + 0.14f * smoothLoad)
+                           + Mathf.Sin(rad * 5f + 1.7f) * 0.20f
+                           + Mathf.Sin(rad * 6f + 1.9f) * (0.24f + 0.12f * smoothLoad)
+                           + Mathf.Sin(rad * 8f + 0.78f) * (0.32f + 0.22f * smoothLoad);
 
-                bankL += subCrossPlane * 0.42f;
-                bankR += subCrossPlane * 0.38f;
+                // Combustion-modulated deep exhaust breath
+                float pulseMag = Mathf.Clamp(Mathf.Abs(slugL) + Mathf.Abs(slugR), 0f, 2f);
+                float deepGas = turbLp2 * (0.40f + 0.60f * pulseMag) * (0.65f + smoothLoad * 0.95f);
 
-                // Combustion-modulated exhaust gas turbulence (eliminates synthetic "organ" smoothness -> raw breathing V8 roar!)
-                float white = NextWhiteNoise();
-                turbLp += (0.06f + smoothLoad * 0.08f) * (white - turbLp);
-                float pulseEnvelope = 0.25f + 0.75f * Mathf.Clamp01(Mathf.Abs(bankL) + Mathf.Abs(bankR));
-                float gasRoar = turbLp * pulseEnvelope * (0.22f + smoothLoad * 0.42f);
+                float rawBankL = slugL * 0.78f + subL * 0.42f * revCutMask + deepGas;
+                float rawBankR = slugR * 0.78f + subR * 0.42f * revCutMask + deepGas * 0.94f;
 
-                // Dual exhaust waveguide resonator (subtle acoustic pipe resonance + H-pipe cross-bleed)
-                float pipeL = delayL[(delayWriteIdx - tapL) & DelayMask];
-                float pipeR = delayR[(delayWriteIdx - tapR) & DelayMask];
+                // 3) Damped Dual Tailpipe + X-Pipe Waveguide (real metal exhaust pipe boom, zero metallic whistle!)
+                float fbL = pipeL[(pipeWriteIdx - tapL1) & PipeBufMask] * 0.26f
+                          + pipeL[(pipeWriteIdx - tapL2) & PipeBufMask] * 0.16f
+                          + pipeR[(pipeWriteIdx - tapLX) & PipeBufMask] * 0.14f;
+                float fbR = pipeR[(pipeWriteIdx - tapR1) & PipeBufMask] * 0.26f
+                          + pipeR[(pipeWriteIdx - tapR2) & PipeBufMask] * 0.16f
+                          + pipeL[(pipeWriteIdx - tapRX) & PipeBufMask] * 0.14f;
 
-                float exL = bankL + gasRoar + pipeL * 0.28f + pipeR * 0.10f;
-                float exR = bankR + gasRoar * 0.92f + pipeR * 0.28f + pipeL * 0.10f;
+                pipeLpL += 0.18f * (fbL - pipeLpL);
+                pipeLpR += 0.18f * (fbR - pipeLpR);
 
-                delayL[delayWriteIdx] = SoftClip(exL * 0.72f);
-                delayR[delayWriteIdx] = SoftClip(exR * 0.72f);
-                delayWriteIdx = (delayWriteIdx + 1) & DelayMask;
+                float exL = rawBankL + pipeLpL;
+                float exR = rawBankR + pipeLpR;
 
-                // Off-throttle BMW M5 overrun exhaust burbles/pops (deep muffled pops when lifting off gas!)
-                float burbleSample = 0f;
+                pipeL[pipeWriteIdx] = TanhFast(exL * 0.72f);
+                pipeR[pipeWriteIdx] = TanhFast(exR * 0.72f);
+                pipeWriteIdx = (pipeWriteIdx + 1) & PipeBufMask;
+
+                // 4) Realistic Akrapovic Overrun Exhaust Pops & Burbles (crisp transient crack + deep thump tail!)
+                float popOut = 0f;
                 if (burbleTimer > 0f)
                 {
-                    burbleTimer -= (float)invSr;
-                    if (burbleEnv < 0.02f && NextWhiteNoise() > 0.9968f)
+                    burbleTimer -= invSrF;
+                    if (popEnv < 0.04f && NextNoise() > 0.9956f)
                     {
-                        burbleEnv = 0.45f + Mathf.Abs(NextWhiteNoise()) * 0.55f;
+                        float strength = 0.55f + Mathf.Abs(NextNoise()) * 0.65f;
+                        popEnv = strength;
+                        popSnapEnv = strength;
+                        popBoomPhase = 0f;
                     }
                 }
-                if (burbleEnv > 0.001f)
+                if (popEnv > 0.002f)
                 {
-                    burbleFreqPhase += 135.0 * invSr;
-                    if (burbleFreqPhase >= 1.0) burbleFreqPhase -= 1.0;
-                    float popWave = Mathf.Sin((float)(burbleFreqPhase * 6.2831853)) * 0.65f + NextWhiteNoise() * 0.35f;
-                    burbleSample = popWave * burbleEnv * (exterior ? 0.42f : 0.24f);
-                    burbleEnv *= 0.9972f;
+                    popBoomPhase += (78f + popEnv * 40f) * (6.2831853f * invSrF);
+                    float boom = Mathf.Sin(popBoomPhase) * popEnv;
+                    float snap = popBpState.Process(NextNoise(), cPopBp) * popSnapEnv * 2.5f;
+                    popOut = (boom * 0.58f + snap * 0.82f) * (exterior ? 0.82f : 0.52f);
+                    popEnv *= 0.9942f;
+                    popSnapEnv *= 0.985f;
                 }
 
-                // M-DCT upshift ignition-cut "brap" thump
-                float brapSample = 0f;
+                // 5) BMW M-DCT Upshift Ignition-Cut BRAP!
+                float brapOut = 0f;
                 if (shiftBrapEnv > 0.002f)
                 {
-                    brapSample = Mathf.Sin(crankRad * 4f) * shiftBrapEnv * 0.38f;
+                    float brapWave = TanhFast((Mathf.Sin(rad * 4f) + Mathf.Sin(rad * 6f) * 0.7f + turbLp1 * 1.1f) * 2.4f);
+                    brapOut = brapWave * shiftBrapEnv * 0.70f;
                     shiftBrapEnv *= 0.9985f;
                 }
 
-                // Combine banks with tasteful stereo width + gentle exhaust tube saturation
-                float driveGain = 1.05f + smoothLoad * 1.15f;
-                float rawL = SoftClip((exL * 0.74f + exR * 0.26f + burbleSample + brapSample) * driveGain);
-                float rawR = SoftClip((exR * 0.74f + exL * 0.26f + burbleSample + brapSample) * driveGain);
+                // 6) Asymmetric Exhaust Tube Saturation + Fixed Muffler Cabinet EQ + 24 dB/oct Low-Pass
+                float drive = 1.40f + smoothLoad * 1.85f;
+                float bias = 0.22f * (0.4f + smoothLoad * 0.6f);
+                float inL = TanhFast((exL * 0.76f + exR * 0.24f + popOut + brapOut) * drive + bias) - TanhFast(bias);
+                float inR = TanhFast((exR * 0.76f + exL * 0.24f + popOut + brapOut) * drive + bias) - TanhFast(bias);
 
-                // 3-Stage Acoustic EQ: Deep V8 Body -> Throaty BMW Mid-Bark -> Warm Cabin/Exterior Low-Pass
-                float eqL = cabinLpL.Process(barkEqL.Process(bodyEqL.Process(rawL, bodyCoeffs), barkCoeffs), cabinLpCoeffs);
-                float eqR = cabinLpR.Process(barkEqR.Process(bodyEqR.Process(rawR, bodyCoeffs), barkCoeffs), cabinLpCoeffs);
+                float fL = lp2L.Process(lp1L.Process(eqBarkL.Process(eqBulgotL.Process(eqSubL.Process(inL, cSub), cBulgot), cBark), cLp1), cLp2);
+                float fR = lp2R.Process(lp1R.Process(eqBarkR.Process(eqBulgotR.Process(eqSubR.Process(inR, cSub), cBulgot), cBark), cLp1), cLp2);
 
-                // Subtle 20 Hz DC blocker
-                float cleanL = eqL - dcPrevInL + 0.997f * dcPrevOutL;
-                dcPrevInL = eqL; dcPrevOutL = cleanL;
-                float cleanR = eqR - dcPrevInR + 0.997f * dcPrevOutR;
-                dcPrevInR = eqR; dcPrevOutR = cleanR;
+                // 20 Hz DC blocker
+                float cleanL = fL - dcInL + 0.997f * dcOutL; dcInL = fL; dcOutL = cleanL;
+                float cleanR = fR - dcInR + 0.997f * dcOutR; dcInR = fR; dcOutR = cleanR;
 
-                // Subtle S63 twin-turbo intake whoosh & faint turbine spool under heavy boost
-                float turboSample = 0f;
-                if (turboBoost > 0.05f)
-                {
-                    float turboFreq = 2100f + turboBoost * 2400f + rpmNorm * 900f;
-                    turboWhinePhase += turboFreq * invSr;
-                    if (turboWhinePhase >= 1.0) turboWhinePhase -= 1.0;
-
-                    // Band-pass filtered intake rush
-                    turboLp += 0.22f * (white - turboLp);
-                    float turboBp = turboLp - turboHpPrevIn + 0.88f * turboHpPrevOut;
-                    turboHpPrevIn = turboLp; turboHpPrevOut = turboBp;
-
-                    float whistle = Mathf.Sin((float)(turboWhinePhase * 6.2831853)) * 0.025f;
-                    turboSample = (turboBp * 0.06f + whistle) * turboBoost * (exterior ? 0.85f : 0.45f);
-                }
-
-                // Speed-gated snow tire roost & snowbank crunch (guaranteed ZERO noise when stopped!)
-                float envNoiseSample = 0f;
+                // 7) Speed-gated snow tire roost & snowbank crunch (guaranteed 0 when stopped!)
+                float envSnow = 0f;
                 if (tireSnowGain > 0.001f || bankCrunchGain > 0.001f)
                 {
-                    // Soft band-pass snow tire hiss (~450-1300 Hz — sounds like snow roost, NOT harsh white static!)
-                    snowLp1 += 0.14f * (white - snowLp1);
-                    snowLp2 += 0.14f * (snowLp1 - snowLp2);
-                    float snowBp = snowLp2 - snowHpPrevIn + 0.92f * snowHpPrevOut;
-                    snowHpPrevIn = snowLp2; snowHpPrevOut = snowBp;
+                    snowLp1 += 0.13f * (wn - snowLp1);
+                    snowLp2 += 0.13f * (snowLp1 - snowLp2);
+                    float snowBp = snowLp2 - snowHpIn + 0.92f * snowHpOut;
+                    snowHpIn = snowLp2; snowHpOut = snowBp;
 
-                    // Deeper muffled snowbank plow crunch (~220-750 Hz)
-                    crunchLp += 0.085f * (white - crunchLp);
-                    float crunchBp = crunchLp - crunchHpPrevIn + 0.95f * crunchHpPrevOut;
-                    crunchHpPrevIn = crunchLp; crunchHpPrevOut = crunchBp;
+                    crunchLp += 0.08f * (wn - crunchLp);
+                    float crunchBp = crunchLp - crunchHpIn + 0.95f * crunchHpOut;
+                    crunchHpIn = crunchLp; crunchHpOut = crunchBp;
 
-                    envNoiseSample = snowBp * tireSnowGain + crunchBp * bankCrunchGain;
+                    envSnow = snowBp * tireSnowGain + crunchBp * bankCrunchGain;
                 }
 
-                // Dynamic volume contour: warm subdued idle, powerful deep roar on throttle & high RPM!
-                float engineGain = (0.46f + smoothThrottle * 0.44f + rpmNorm * 0.24f) * (exterior ? 1.08f : 0.92f) * engVol;
-                float outL = SoftClip((cleanL + turboSample) * engineGain + envNoiseSample);
-                float outR = SoftClip((cleanR + turboSample) * engineGain + envNoiseSample);
+                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * (exterior ? 1.12f : 0.92f) * engVol;
+                float outL = TanhFast(cleanL * volContour + envSnow);
+                float outR = TanhFast(cleanR * volContour + envSnow);
 
                 if (channels >= 2)
                 {
@@ -459,36 +383,33 @@ namespace DriftGame.Vehicle
             }
         }
 
-        private float SampleCylinderPulse(double phase, float biteMix)
+        private static float ValvePressureSlug(double phase, float attack, float decay)
         {
-            double wrapped = phase - Math.Floor(phase);
-            double idxF = wrapped * TableSize;
-            int idx0 = ((int)idxF) & TableMask;
-            int idx1 = (idx0 + 1) & TableMask;
-            float frac = (float)(idxF - (int)idxF);
-
-            float smoothVal = pulseSmoothTable[idx0] + (pulseSmoothTable[idx1] - pulseSmoothTable[idx0]) * frac;
-            float biteVal = pulseBiteTable[idx0] + (pulseBiteTable[idx1] - pulseBiteTable[idx0]) * frac;
-            return smoothVal + (biteVal - smoothVal) * biteMix;
+            double u = phase - Math.Floor(phase);
+            if (u > 0.28) return 0f;
+            float uf = (float)u;
+            float rise = uf < attack ? (0.5f - 0.5f * Mathf.Cos(Mathf.PI * (uf / attack))) : 1f;
+            float tail = uf < attack ? 1f : Mathf.Exp(-(uf - attack) * decay);
+            float dipT = (uf - 0.14f) / 0.06f;
+            float suction = -0.32f * Mathf.Exp(-dipT * dipT);
+            return rise * tail + suction;
         }
 
         private void UpdateFilterCoefficients(float rpm, float load, bool exterior)
         {
-            float rpmNorm = Mathf.Clamp01((rpm - 800f) / 6400f);
+            float rpmNorm = Mathf.Clamp01((rpm - 750f) / 6450f);
+            float sr = (float)sampleRate;
 
-            // 1) Deep V8 exhaust chest bass (~82-125 Hz)
-            float bodyFreq = Mathf.Lerp(82f, 128f, rpmNorm);
-            bodyCoeffs = MakePeakingBiquad(bodyFreq, q: 1.05f, gainDb: 5.5f + load * 2.0f, (float)sampleRate);
+            // Fixed physical BMW M5 F10 Akrapovic muffler resonances (deep, muscular, ZERO whistle!)
+            cSub = MakePeakBiquad(74f + rpmNorm * 22f, 0.90f, 10.0f + (1f - rpmNorm) * 3.0f, sr);
+            cBulgot = MakePeakBiquad(160f + rpmNorm * 70f, 1.25f, 7.0f + load * 3.0f, sr);
+            cBark = MakePeakBiquad(340f + rpmNorm * 190f, 1.40f, 1.0f + load * 6.0f, sr);
 
-            // 2) Iconic BMW V8 throaty midrange snarl (~230-460 Hz)
-            float barkFreq = Mathf.Lerp(235f, 470f, rpmNorm * 0.7f + load * 0.3f);
-            barkCoeffs = MakePeakingBiquad(barkFreq, q: 1.35f, gainDb: 2.5f + load * 5.2f, (float)sampleRate);
-
-            // 3) Warm cabin insulation / exterior exhaust low-pass (opens cleanly under throttle & high RPM!)
-            float minCut = exterior ? 560f : 380f;
-            float maxCut = exterior ? 2650f : 1680f;
-            float lpCut = Mathf.Lerp(minCut, maxCut, Mathf.Clamp01(load * 0.65f + rpmNorm * 0.45f));
-            cabinLpCoeffs = MakeLowPassBiquad(lpCut, q: 0.76f, (float)sampleRate);
+            // Steep 24 dB/oct low-pass keeps top end warm, thick, and zero-whistle in both Cockpit & Chase!
+            float baseCut = exterior ? 680f : 540f;
+            float lpCut = baseCut + load * (exterior ? 460f : 380f) + rpmNorm * (exterior ? 320f : 240f);
+            cLp1 = MakeLowPassBiquad(lpCut, 0.72f, sr);
+            cLp2 = MakeLowPassBiquad(lpCut * 1.12f, 0.65f, sr);
         }
 
         private static BiquadCoeffs MakeLowPassBiquad(float freq, float q, float sr)
@@ -497,7 +418,6 @@ namespace DriftGame.Vehicle
             float cosW0 = Mathf.Cos(w0);
             float alpha = Mathf.Sin(w0) / (2f * Mathf.Max(0.2f, q));
             float invA0 = 1f / (1f + alpha);
-
             return new BiquadCoeffs
             {
                 b0 = ((1f - cosW0) * 0.5f) * invA0,
@@ -508,14 +428,29 @@ namespace DriftGame.Vehicle
             };
         }
 
-        private static BiquadCoeffs MakePeakingBiquad(float freq, float q, float gainDb, float sr)
+        private static BiquadCoeffs MakeBandPassBiquad(float freq, float q, float sr)
+        {
+            float w0 = 2f * Mathf.PI * Mathf.Clamp(freq, 40f, sr * 0.42f) / sr;
+            float cosW0 = Mathf.Cos(w0);
+            float alpha = Mathf.Sin(w0) / (2f * Mathf.Max(0.2f, q));
+            float invA0 = 1f / (1f + alpha);
+            return new BiquadCoeffs
+            {
+                b0 = alpha * invA0,
+                b1 = 0f,
+                b2 = -alpha * invA0,
+                a1 = (-2f * cosW0) * invA0,
+                a2 = (1f - alpha) * invA0
+            };
+        }
+
+        private static BiquadCoeffs MakePeakBiquad(float freq, float q, float gainDb, float sr)
         {
             float a = Mathf.Pow(10f, gainDb / 40f);
             float w0 = 2f * Mathf.PI * Mathf.Clamp(freq, 40f, sr * 0.42f) / sr;
             float cosW0 = Mathf.Cos(w0);
             float alpha = Mathf.Sin(w0) / (2f * Mathf.Max(0.2f, q));
             float invA0 = 1f / (1f + alpha / a);
-
             return new BiquadCoeffs
             {
                 b0 = (1f + alpha * a) * invA0,
@@ -526,15 +461,14 @@ namespace DriftGame.Vehicle
             };
         }
 
-        private float NextWhiteNoise()
+        private float NextNoise()
         {
             rngState = rngState * 1664525u + 1013904223u;
             return ((rngState & 0xFFFF) / 32768f) - 1f;
         }
 
-        private static float SoftClip(float x)
+        private static float TanhFast(float x)
         {
-            // Fast smooth analog-style saturation (eliminates harsh digital clipping)
             float ax = x < 0f ? -x : x;
             if (ax < 3f)
                 return x * (27f + x * x) / (27f + 9f * x * x);

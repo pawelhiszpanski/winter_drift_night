@@ -116,7 +116,7 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Jazda i Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   M — Automat/Manual (Z/X)   |   R — Reset   |   C — Kamera   |   F1 — 12 Efektów",
+                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   LPM — Rozglądanie   |   M — Manual (Z/X)   |   C — Kamera   |   R — Reset   |   F1 — 12 Efektów",
                     hintStyle);
                 GUI.color = prev;
             }

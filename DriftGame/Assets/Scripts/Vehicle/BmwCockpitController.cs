@@ -26,10 +26,16 @@ namespace DriftGame.Vehicle
         public Vector3 steeringLocalAxis = Vector3.forward;
 
         public float maxSpeedGaugeKmh = 330f;
+        [Tooltip("Visual scale multiplier for displayed speedometer needle (1.5x makes 100 km/h read 150 km/h on the 330 km/h dial).")]
+        public float speedometerVisualScale = 1.5f;
         public float maxSpeedSweepDeg = 240f;
         public float maxTachGaugeRpm = 8000f;
         public float maxTachSweepDeg = 240f;
         public Vector3 needleLocalAxis = Vector3.forward;
+
+        [Header("Mouse Free-Look (Hold Left Mouse Button)")]
+        public float mouseLookSensitivity = 0.24f;
+        public float mouseLookReturnSpeed = 7.5f;
 
         [Header("Cameras (0 = Cockpit, 1 = Hood, 2 = Chase)")]
         public Camera mainCamera;
@@ -53,6 +59,9 @@ namespace DriftGame.Vehicle
         private Vector3 headOffset;
         private float headLookYaw;
         private float headRoll;
+        private float mouseLookYaw;
+        private float mouseLookPitch;
+        private bool isMouseLooking;
         private float lastForwardSpeed;
         private float smoothedAccelLong;
         private Vector3 seatUserAdjust;
@@ -180,6 +189,7 @@ namespace DriftGame.Vehicle
             float dt = Mathf.Max(0.0001f, Time.deltaTime);
 
             HandleShortcuts(dt);
+            UpdateMouseLook(dt);
             UpdateSteeringAndNeedles(dt);
             UpdateCameraRig(dt);
         }
@@ -192,6 +202,8 @@ namespace DriftGame.Vehicle
             if (kb.cKey.wasPressedThisFrame)
             {
                 cameraMode = (cameraMode + 1) % 3;
+                mouseLookYaw = 0f;
+                mouseLookPitch = 0f;
                 if (cameraMode == 2)
                 {
                     chaseLookInitialized = false;
@@ -215,11 +227,51 @@ namespace DriftGame.Vehicle
                 }
             }
 
-            // Optional fine seat adjustment inside cockpit: [ / ] height, ; / ' fore-aft
+            // Optional fine seat adjustment inside cockpit: [ / ] height
             if (cameraMode == 0)
             {
                 if (kb.rightBracketKey.isPressed) seatUserAdjust.y = Mathf.Clamp(seatUserAdjust.y + 0.08f * dt, -0.08f, 0.10f);
                 if (kb.leftBracketKey.isPressed) seatUserAdjust.y = Mathf.Clamp(seatUserAdjust.y - 0.08f * dt, -0.08f, 0.10f);
+            }
+        }
+
+        private void UpdateMouseLook(float dt)
+        {
+            var mouse = Mouse.current;
+            isMouseLooking = mouse != null && mouse.leftButton.isPressed;
+
+            if (isMouseLooking)
+            {
+                Vector2 delta = mouse.delta.ReadValue();
+                mouseLookYaw += delta.x * mouseLookSensitivity;
+                mouseLookPitch -= delta.y * mouseLookSensitivity;
+
+                if (cameraMode == 0)
+                {
+                    // Cockpit head turn: look out side windows, left/right mirrors, CarPlay, and gauges
+                    mouseLookYaw = Mathf.Clamp(mouseLookYaw, -105f, 105f);
+                    mouseLookPitch = Mathf.Clamp(mouseLookPitch, -28f, 34f);
+                }
+                else if (cameraMode == 1)
+                {
+                    mouseLookYaw = Mathf.Clamp(mouseLookYaw, -95f, 95f);
+                    mouseLookPitch = Mathf.Clamp(mouseLookPitch, -22f, 30f);
+                }
+                else
+                {
+                    // Chase exterior full 360-degree orbit around BMW (kept above ground!)
+                    mouseLookYaw = Mathf.Repeat(mouseLookYaw + 180f, 360f) - 180f;
+                    mouseLookPitch = Mathf.Clamp(mouseLookPitch, -8f, 44f);
+                }
+            }
+            else
+            {
+                // Smoothly return head / exterior orbit back to default position when Left Mouse Button is released!
+                float returnLerp = 1f - Mathf.Exp(-mouseLookReturnSpeed * dt);
+                mouseLookYaw = Mathf.Lerp(mouseLookYaw, 0f, returnLerp);
+                mouseLookPitch = Mathf.Lerp(mouseLookPitch, 0f, returnLerp);
+                if (Mathf.Abs(mouseLookYaw) < 0.04f) mouseLookYaw = 0f;
+                if (Mathf.Abs(mouseLookPitch) < 0.04f) mouseLookPitch = 0f;
             }
         }
 
@@ -239,7 +291,8 @@ namespace DriftGame.Vehicle
 
             if (speedNeedlePivot != null)
             {
-                float speedT = Mathf.Clamp01(displayedSpeedKmh / Mathf.Max(10f, maxSpeedGaugeKmh));
+                float scaledKmh = displayedSpeedKmh * Mathf.Max(0.1f, speedometerVisualScale);
+                float speedT = Mathf.Clamp01(scaledKmh / Mathf.Max(10f, maxSpeedGaugeKmh));
                 float sweep = -speedT * maxSpeedSweepDeg;
                 speedNeedlePivot.localRotation = speedNeedleBaseLocalRot * Quaternion.AngleAxis(sweep, needleLocalAxis);
             }
@@ -286,7 +339,7 @@ namespace DriftGame.Vehicle
                     if (kb.eKey.isPressed) manualPeek += 34f;
                 }
 
-                float driftGlance = car.SpeedKmh > 14f
+                float driftGlance = (car.SpeedKmh > 14f && !isMouseLooking)
                     ? Mathf.Clamp(car.DriftAngleDeg * 0.34f, -16.5f, 16.5f)
                     : 0f;
                 headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-6.8f * dt));
@@ -294,18 +347,23 @@ namespace DriftGame.Vehicle
                 float pitchNod = Mathf.Clamp(-smoothedAccelLong * 0.09f, -1.0f, 1.2f);
 
                 mainCamera.transform.position = cockpitEyeAnchor.TransformPoint(headOffset + seatUserAdjust);
-                mainCamera.transform.rotation = cockpitEyeAnchor.rotation * Quaternion.Euler(3.4f + pitchNod, headLookYaw, headRoll);
+                mainCamera.transform.rotation = cockpitEyeAnchor.rotation * Quaternion.Euler(
+                    3.4f + pitchNod + mouseLookPitch,
+                    headLookYaw + mouseLookYaw,
+                    headRoll);
                 // Keep cockpit FOV steady at 59 deg so gauges stay large, crisp, and legible at all speeds!
                 mainCamera.fieldOfView = 59f;
             }
             else if (cameraMode == 1 && hoodCamAnchor != null)
             {
-                mainCamera.transform.SetPositionAndRotation(hoodCamAnchor.position, hoodCamAnchor.rotation);
+                mainCamera.transform.SetPositionAndRotation(
+                    hoodCamAnchor.position,
+                    hoodCamAnchor.rotation * Quaternion.Euler(mouseLookPitch, mouseLookYaw, 0f));
                 mainCamera.fieldOfView = 66f;
             }
             else
             {
-                // Smooth drift chase camera — strictly horizontal XZ look direction so reversing NEVER flips overhead!
+                // Smooth drift chase camera — strictly horizontal XZ look direction + optional 360-deg LMB orbit!
                 Vector3 carFwdFlat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
                 if (carFwdFlat.sqrMagnitude < 0.0001f) carFwdFlat = Vector3.forward;
                 carFwdFlat.Normalize();
@@ -335,16 +393,34 @@ namespace DriftGame.Vehicle
                     chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-7.5f * dt)).normalized;
                 }
 
-                Vector3 desiredPos = transform.position - chaseLookDir * 5.65f + Vector3.up * 2.02f;
-                mainCamera.transform.position = Vector3.SmoothDamp(mainCamera.transform.position, desiredPos, ref chaseSmoothVel, 0.085f);
                 Vector3 lookTarget = transform.position + Vector3.up * 0.9f;
+                Vector3 desiredPos;
+
+                bool hasOrbitOffset = Mathf.Abs(mouseLookYaw) > 0.02f || Mathf.Abs(mouseLookPitch) > 0.02f;
+                if (hasOrbitOffset)
+                {
+                    // Base chase offset from lookTarget: distance ~5.76m, elevation ~11.0 deg above horizontal
+                    Vector3 orbitedFwd = Quaternion.AngleAxis(mouseLookYaw, Vector3.up) * chaseLookDir;
+                    Vector3 rightAxis = Vector3.Cross(Vector3.up, orbitedFwd).normalized;
+                    float elevDeg = Mathf.Clamp(11.0f + mouseLookPitch, 3.0f, 54.0f);
+                    Vector3 camDirFromCar = Quaternion.AngleAxis(elevDeg, rightAxis) * (-orbitedFwd);
+                    desiredPos = lookTarget + camDirFromCar * 5.76f;
+                }
+                else
+                {
+                    desiredPos = transform.position - chaseLookDir * 5.65f + Vector3.up * 2.02f;
+                }
+
+                float smoothTime = isMouseLooking ? 0.025f : 0.085f;
+                mainCamera.transform.position = Vector3.SmoothDamp(mainCamera.transform.position, desiredPos, ref chaseSmoothVel, smoothTime);
                 Vector3 toCar = lookTarget - mainCamera.transform.position;
                 if (toCar.sqrMagnitude > 0.001f)
                 {
+                    float rotSpeed = isMouseLooking ? 28f : 12f;
                     mainCamera.transform.rotation = Quaternion.Slerp(
                         mainCamera.transform.rotation,
                         Quaternion.LookRotation(toCar, Vector3.up),
-                        1f - Mathf.Exp(-12f * dt));
+                        1f - Mathf.Exp(-rotSpeed * dt));
                 }
                 mainCamera.fieldOfView = 65f;
             }
