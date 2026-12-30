@@ -79,6 +79,13 @@ namespace DriftGame.Vehicle
         public ParticleSystem leftRearSnowSpray;
         public ParticleSystem rightRearSnowSpray;
         public Light[] brakeLights;
+        [Tooltip("Main rear taillight lens/bulb material that brightens deep red when pressing S (brake).")]
+        public Material taillightEmissiveMat;
+        [Tooltip("Long 3rd center stop-light strip at the top of the rear window (OFF when driving, bright red on S).")]
+        public Material thirdBrakeLightMat;
+
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private float brakeLightBlend;
 
         // Live telemetry read by cockpit gauges, steering wheel, audio, and RAVE34 HUD
         public float SpeedKmh { get; private set; }
@@ -512,12 +519,14 @@ namespace DriftGame.Vehicle
             float gearBottom = CurrentGear <= 1 ? 0f : GearSpeedTopsKmh[CurrentGear - 2] * 0.55f;
 
             float speedRatio = Mathf.InverseLerp(gearBottom, gearTop, SpeedKmh);
-            float wheelSlipRpmBoost = (!HandbrakeActive && ThrottleInput > 0.2f)
-                ? ThrottleInput * (IsDrifting ? 1350f : 650f)
+            float wheelSlipRpmBoost = ThrottleInput > 0.05f
+                ? (HandbrakeActive
+                    ? ThrottleInput * 3600f
+                    : ThrottleInput * (IsDrifting ? 1550f : 800f))
                 : 0f;
 
             float targetRpm = Mathf.Clamp(
-                Mathf.Lerp(idleRpm + 450f, redlineRpm - 180f, speedRatio) + wheelSlipRpmBoost,
+                Mathf.Lerp(idleRpm + 350f, redlineRpm - 180f, speedRatio) + wheelSlipRpmBoost,
                 idleRpm,
                 redlineRpm);
 
@@ -574,16 +583,47 @@ namespace DriftGame.Vehicle
             SetSprayRate(leftRearSnowSpray, emissionRate);
             SetSprayRate(rightRearSnowSpray, emissionRate);
 
+            // Trigger brake lights + 3rd center rear-window stop light whenever the brake key ('S' / Down / LT) is pressed!
+            bool braking = BrakeInput > 0.05f;
+            float targetBlend = braking ? 1f : 0f;
+            brakeLightBlend = Mathf.MoveTowards(brakeLightBlend, targetBlend, Time.deltaTime * 18f);
+
             if (brakeLights != null)
             {
-                bool braking = BrakeInput > 0.1f || HandbrakeActive;
-                float targetIntensity = braking ? 3.8f : 0.85f;
+                // Subtle deep red night running spill when idle; bright ruby flare when braking on 'S'
+                float targetIntensity = Mathf.Lerp(0.35f, 4.4f, brakeLightBlend);
                 for (int i = 0; i < brakeLights.Length; i++)
                 {
                     if (brakeLights[i] != null)
                         brakeLights[i].intensity = targetIntensity;
                 }
             }
+
+            if (taillightEmissiveMat != null)
+            {
+                // ACES-calibrated deep BMW LED ruby red: zero green + tiny blue counteracts ACES highlight orange-shift!
+                Color idleTail = new Color(0.55f, 0.0f, 0.005f, 1f);
+                Color activeBrake = new Color(2.85f, 0.0f, 0.024f, 1f);
+                taillightEmissiveMat.EnableKeyword("_EMISSION");
+                taillightEmissiveMat.SetColor(EmissionColorId, Color.Lerp(idleTail, activeBrake, brakeLightBlend));
+            }
+
+            if (thirdBrakeLightMat != null)
+            {
+                // High-mount top rear-window LED stop bar: OFF when driving, bright vivid ruby LED strip matching brake lights on 'S'!
+                Color offThird = new Color(0.0f, 0.0f, 0.0f, 1f);
+                Color activeThird = new Color(3.15f, 0.0f, 0.028f, 1f);
+                thirdBrakeLightMat.EnableKeyword("_EMISSION");
+                thirdBrakeLightMat.SetColor(EmissionColorId, Color.Lerp(offThird, activeThird, brakeLightBlend));
+            }
+        }
+
+        private void OnDisable()
+        {
+            if (taillightEmissiveMat != null)
+                taillightEmissiveMat.SetColor(EmissionColorId, new Color(0.55f, 0.0f, 0.005f, 1f));
+            if (thirdBrakeLightMat != null)
+                thirdBrakeLightMat.SetColor(EmissionColorId, Color.black);
         }
 
         private static void SetSprayRate(ParticleSystem ps, float rate)

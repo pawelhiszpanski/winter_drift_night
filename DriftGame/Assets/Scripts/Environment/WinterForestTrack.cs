@@ -18,17 +18,17 @@ namespace DriftGame.Environment
         public float loopRadiusX = 390f;
         public float loopRadiusZ = 290f;
 
-        [Tooltip("Half-width of the drivable plowed snowy road before roadside snowbanks begin.")]
-        public float roadHalfWidth = 3.65f;
+        [Tooltip("Half-width of the drivable plowed snowy road before roadside snowbanks begin (+20% wider for smooth drifts).")]
+        public float roadHalfWidth = 4.40f;
 
         [Tooltip("Lateral offset where the raised roadside snowbank peaks.")]
-        public float snowbankPeakOffset = 5.15f;
+        public float snowbankPeakOffset = 6.15f;
 
         [Tooltip("Lateral offset beyond the outer snowbank crest (breakthrough off-road threshold).")]
-        public float snowbankBreakthroughOffset = 6.85f;
+        public float snowbankBreakthroughOffset = 8.10f;
 
         [Tooltip("Total half-width of the generated road + snowbank + forest verge mesh.")]
-        public float totalMeshHalfWidth = 28.0f;
+        public float totalMeshHalfWidth = 34.0f;
 
         public float maxSnowbankHeight = 1.02f;
 
@@ -171,8 +171,8 @@ namespace DriftGame.Environment
             float absOff = Mathf.Abs(signedOffset);
 
             // Subtle micro-crown & dual tire rut depression on the plowed road
-            float leftRut = Mathf.Exp(-Mathf.Pow((signedOffset + 1.25f) / 0.58f, 2f));
-            float rightRut = Mathf.Exp(-Mathf.Pow((signedOffset - 1.25f) / 0.58f, 2f));
+            float leftRut = Mathf.Exp(-Mathf.Pow((signedOffset + 1.55f) / 0.68f, 2f));
+            float rightRut = Mathf.Exp(-Mathf.Pow((signedOffset - 1.55f) / 0.68f, 2f));
             float roadMicroNoise = (ProceduralNoise.Fbm2D(signedOffset * 0.45f, alongDist * 0.09f, 3) - 0.5f) * 0.024f;
             float roadProfile = 0.025f * (1f - Mathf.Clamp01(absOff / roadHalfWidth))
                                 - (leftRut + rightRut) * 0.032f
@@ -294,8 +294,8 @@ namespace DriftGame.Environment
                 bankPenetration = (absLat - roadHalfWidth) / Mathf.Max(0.25f, snowbankBreakthroughOffset - roadHalfWidth);
             }
 
-            float leftRut = Mathf.Exp(-Mathf.Pow((signedLat + 1.25f) / 0.62f, 2f));
-            float rightRut = Mathf.Exp(-Mathf.Pow((signedLat - 1.25f) / 0.62f, 2f));
+            float leftRut = Mathf.Exp(-Mathf.Pow((signedLat + 1.55f) / 0.72f, 2f));
+            float rightRut = Mathf.Exp(-Mathf.Pow((signedLat - 1.55f) / 0.72f, 2f));
             float rutFactor = Mathf.Clamp01(Mathf.Max(leftRut, rightRut));
 
             return new RoadQueryResult

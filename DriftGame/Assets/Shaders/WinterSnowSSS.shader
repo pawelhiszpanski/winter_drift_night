@@ -25,6 +25,7 @@ Shader "DriftGame/WinterSnowSSS"
         [Header(Planar Ice Reflection)]
         _PlanarReflectionTex("Planar Reflection RT", 2D) = "black" {}
         _PlanarReflectionIntensity("Planar Reflection Strength", Range(0.0, 1.0)) = 0.45
+        _ForceOffRoadSnow("Force Pure Forest Powder Snow", Range(0.0, 1.0)) = 0.0
     }
 
     SubShader
@@ -86,6 +87,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half   _SparkleStrength;
                 float  _SparkleScale;
                 half   _PlanarReflectionIntensity;
+                half   _ForceOffRoadSnow;
             CBUFFER_END
 
             struct Attributes
@@ -94,6 +96,7 @@ Shader "DriftGame/WinterSnowSSS"
                 float3 normalOS   : NORMAL;
                 float4 tangentOS  : TANGENT;
                 float2 uv         : TEXCOORD0;
+                half4  color      : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -105,6 +108,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half3  normalWS    : TEXCOORD2;
                 half4  tangentWS   : TEXCOORD3;
                 half   fogFactor   : TEXCOORD4;
+                half   offRoadMask : TEXCOORD6;
                 DECLARE_LIGHTMAP_OR_SH(staticLightmapUV, vertexSH, 5);
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
@@ -116,6 +120,25 @@ Shader "DriftGame/WinterSnowSSS"
                 p = frac(p * 0.1031);
                 p += dot(p, p.yzx + 33.33);
                 return frac((p.x + p.y) * p.z);
+            }
+
+            float Hash21(float2 p)
+            {
+                p = frac(p * float2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return frac(p.x * p.y);
+            }
+
+            float ValueNoise2D(float2 x)
+            {
+                float2 i = floor(x);
+                float2 f = frac(x);
+                f = f * f * (3.0 - 2.0 * f);
+                float a = Hash21(i);
+                float b = Hash21(i + float2(1.0, 0.0));
+                float c = Hash21(i + float2(0.0, 1.0));
+                float d = Hash21(i + float2(1.0, 1.0));
+                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
             half3 EvaluateLightSSS(Light light, half3 normalWS, half3 viewDirWS, half thickness, half3 albedo)
@@ -149,6 +172,7 @@ Shader "DriftGame/WinterSnowSSS"
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 output.normalWS = normInputs.normalWS;
                 output.tangentWS = half4(normInputs.tangentWS, input.tangentOS.w * GetOddNegativeScale());
+                output.offRoadMask = input.color.r;
 
                 #if defined(_FOG_FRAGMENT)
                     output.fogFactor = 0;
@@ -169,15 +193,32 @@ Shader "DriftGame/WinterSnowSSS"
                 half4 normalSample = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv);
                 half4 aoSssSample = SAMPLE_TEXTURE2D(_OcclusionMap, sampler_OcclusionMap, input.uv);
 
+                half offRoad = saturate(max(input.offRoadMask, _ForceOffRoadSnow));
+
+                // World-space procedural untouched forest snow (ZERO UV tire-rut stripes outside the snowbanks!)
+                float2 wsXZ = input.positionWS.xz;
+                float driftCoarse = ValueNoise2D(wsXZ * 0.12);
+                float driftFine = ValueNoise2D(wsXZ * 0.48);
+                float snowDrift = driftCoarse * 0.65 + driftFine * 0.35;
+                half3 powderAlbedo = lerp(half3(0.74h, 0.80h, 0.89h), half3(0.90h, 0.94h, 0.99h), (half)snowDrift);
+
+                // Suppress tire-rut normal grooves beyond the snowbank peak, replacing with soft powder undulations
                 half3 normalTS = UnpackNormalScale(normalSample, _BumpScale);
+                float nDx = (ValueNoise2D((wsXZ + float2(0.35, 0.0)) * 0.45) - ValueNoise2D((wsXZ - float2(0.35, 0.0)) * 0.45)) * 0.35;
+                float nDz = (ValueNoise2D((wsXZ + float2(0.0, 0.35)) * 0.45) - ValueNoise2D((wsXZ - float2(0.0, 0.35)) * 0.45)) * 0.35;
+                half3 powderNormalTS = normalize(half3((half)(-nDx), (half)(-nDz), 1.0h));
+                normalTS = normalize(lerp(normalTS, powderNormalTS, offRoad));
+
                 half3 bitangentWS = input.tangentWS.w * cross(input.normalWS.xyz, input.tangentWS.xyz);
                 half3x3 TBN = half3x3(input.tangentWS.xyz, bitangentWS, input.normalWS.xyz);
                 half3 normalWS = NormalizeNormalPerPixel(TransformTangentToWorld(normalTS, TBN));
                 half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
 
-                half smoothness = saturate(baseSample.a * _Smoothness);
-                half ao = lerp(1.0h, aoSssSample.g, _OcclusionStrength);
-                half sssThickness = aoSssSample.r;
+                half roadSmoothness = saturate(baseSample.a * _Smoothness);
+                half smoothness = lerp(roadSmoothness, 0.14h, offRoad);
+                half roadAo = lerp(1.0h, aoSssSample.g, _OcclusionStrength);
+                half ao = lerp(roadAo, lerp(0.84h, 1.0h, (half)snowDrift), offRoad);
+                half sssThickness = lerp(aoSssSample.r, 0.65h, offRoad);
 
                 // Procedural snow crystal micro-sparkle in powder zones
                 float3 cell = floor(input.positionWS * _SparkleScale);
@@ -186,7 +227,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half glint = step(0.986, glintHash) * powderMask * _SparkleStrength;
 
                 SurfaceData surfaceData = (SurfaceData)0;
-                surfaceData.albedo = baseSample.rgb * _BaseColor.rgb;
+                surfaceData.albedo = lerp(baseSample.rgb, powderAlbedo, offRoad) * _BaseColor.rgb;
                 surfaceData.metallic = _Metallic;
                 surfaceData.specular = half3(0.04h, 0.04h, 0.04h);
                 surfaceData.smoothness = smoothness;
@@ -225,13 +266,14 @@ Shader "DriftGame/WinterSnowSSS"
                 color.rgb += sssAccum + sparkleAccum;
 
                 // Planar Reflection blended across slick icy tire ruts by Fresnel & Smoothness [Requirement #7]
-                if (_PlanarReflectionIntensity > 0.001h && smoothness > 0.35h)
+                half planarMask = (1.0h - offRoad) * _PlanarReflectionIntensity;
+                if (planarMask > 0.001h && smoothness > 0.35h)
                 {
                     float2 reflUV = saturate(inputData.normalizedScreenSpaceUV + normalTS.xy * 0.025);
                     half3 planarRefl = SAMPLE_TEXTURE2D(_PlanarReflectionTex, sampler_PlanarReflectionTex, reflUV).rgb;
                     half fresnel = pow(1.0h - saturate(dot(normalWS, viewDirWS)), 4.0h);
                     half iceMask = saturate((smoothness - 0.35h) * 1.85h);
-                    half reflWeight = saturate((0.18h + 0.82h * fresnel) * iceMask * _PlanarReflectionIntensity);
+                    half reflWeight = saturate((0.18h + 0.82h * fresnel) * iceMask * planarMask);
                     color.rgb = lerp(color.rgb, color.rgb * 0.72h + planarRefl, reflWeight);
                 }
 
@@ -279,6 +321,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half   _SparkleStrength;
                 float  _SparkleScale;
                 half   _PlanarReflectionIntensity;
+                half   _ForceOffRoadSnow;
             CBUFFER_END
 
             struct Attributes
@@ -354,6 +397,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half   _SparkleStrength;
                 float  _SparkleScale;
                 half   _PlanarReflectionIntensity;
+                half   _ForceOffRoadSnow;
             CBUFFER_END
 
             struct Attributes
@@ -418,6 +462,7 @@ Shader "DriftGame/WinterSnowSSS"
                 half   _SparkleStrength;
                 float  _SparkleScale;
                 half   _PlanarReflectionIntensity;
+                half   _ForceOffRoadSnow;
             CBUFFER_END
 
             struct Attributes
@@ -449,6 +494,7 @@ Shader "DriftGame/WinterSnowSSS"
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 output.normalWS = normInputs.normalWS;
                 output.tangentWS = half4(normInputs.tangentWS, input.tangentOS.w * GetOddNegativeScale());
+                output.offRoadMask = input.color.r;
                 return output;
             }
 

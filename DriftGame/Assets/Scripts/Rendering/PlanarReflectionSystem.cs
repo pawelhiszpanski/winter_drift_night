@@ -10,11 +10,14 @@ namespace DriftGame.Rendering
     /// Cameras stagger updates across frames so only ONE low-res reflection camera renders per frame!
     /// [Requirement #7: Odbicia planarne]
     /// </summary>
+    [DefaultExecutionOrder(200)]
     public sealed class PlanarReflectionSystem : MonoBehaviour
     {
         [Header("Source Reference")]
         public Camera mainCamera;
         public Transform carTransform;
+        [Tooltip("Rigid cockpit eye anchor attached to the car chassis so mirrors never lag or shake with camera bob/speed.")]
+        public Transform driverEyeAnchor;
 
         [Header("Cockpit Planar Mirrors")]
         public Camera centerMirrorCamera;
@@ -44,9 +47,14 @@ namespace DriftGame.Rendering
         private void Start()
         {
             if (mainCamera == null) mainCamera = Camera.main;
+            if (driverEyeAnchor == null && carTransform != null)
+            {
+                Transform foundEye = carTransform.Find("CockpitEyeAnchor");
+                if (foundEye != null) driverEyeAnchor = foundEye;
+            }
 
-            centerMirrorRT = CreateLowResRT("CenterMirror_PlanarRT", 256, 128);
-            leftMirrorRT = CreateLowResRT("LeftMirror_PlanarRT", 256, 128);
+            centerMirrorRT = CreateLowResRT("CenterMirror_PlanarRT", 512, 256);
+            leftMirrorRT = CreateLowResRT("LeftMirror_PlanarRT", 512, 256);
             roadPlanarRT = CreateLowResRT("RoadIce_PlanarRT", 384, 192);
 
             if (centerMirrorCamera != null) centerMirrorCamera.targetTexture = centerMirrorRT;
@@ -60,6 +68,11 @@ namespace DriftGame.Rendering
                 snowRoadMaterial.SetTexture(PlanarReflectionTexId, roadPlanarRT);
                 snowRoadMaterial.SetFloat(PlanarReflectionIntensityId, roadPlanarIntensity);
             }
+
+            // Lock cockpit mirror cameras cleanly in car-local space once so they move in exact rigid
+            // lockstep with the car's interpolated Rigidbody — ZERO high-speed lag or jitter!
+            CalibrateRigidMirrorCamera(centerMirrorCamera, centerMirrorPlane, fov: 36f);
+            CalibrateRigidMirrorCamera(leftMirrorCamera, leftMirrorPlane, fov: 34f);
         }
 
         private void LateUpdate()
@@ -78,31 +91,39 @@ namespace DriftGame.Rendering
             if (snowRoadMaterial != null)
                 snowRoadMaterial.SetFloat(PlanarReflectionIntensityId, roadPlanarIntensity);
 
-            // Stagger across 3 frames so Intel UHD renders at most 1 tiny planar pass per frame (20 Hz each, silky smooth)
-            frameCounter = (frameCounter + 1) % 3;
+            // Render BOTH cockpit mirrors EVERY frame (60 Hz!) locked rigidly to the car chassis — zero 20 Hz stutter or shake!
+            if (centerMirrorCamera != null) centerMirrorCamera.enabled = true;
+            if (leftMirrorCamera != null) leftMirrorCamera.enabled = true;
 
-            UpdateCockpitMirrorPose(centerMirrorCamera, centerMirrorPlane, fov: 36f, activeThisFrame: frameCounter == 0);
-            UpdateCockpitMirrorPose(leftMirrorCamera, leftMirrorPlane, fov: 34f, activeThisFrame: frameCounter == 1);
-            UpdateRoadPlanarReflection(activeThisFrame: frameCounter == 2);
+            // Update subtle road ice planar reflection every 2nd frame for smooth GPU headroom
+            frameCounter = (frameCounter + 1) % 2;
+            UpdateRoadPlanarReflection(activeThisFrame: frameCounter == 0);
         }
 
-        private void UpdateCockpitMirrorPose(Camera mirrorCam, Transform mirrorSurface, float fov, bool activeThisFrame)
+        private void CalibrateRigidMirrorCamera(Camera mirrorCam, Transform mirrorSurface, float fov)
         {
             if (mirrorCam == null || mirrorSurface == null || carTransform == null)
                 return;
 
-            mirrorCam.enabled = activeThisFrame;
-            if (!activeThisFrame) return;
+            // Ensure mirrorCam is parented directly to mirrorSurface (child of carRoot) so Unity inherits
+            // the car's exact interpolated Rigidbody transform with zero per-frame lag or floating-point jitter.
+            if (mirrorCam.transform.parent != mirrorSurface)
+                mirrorCam.transform.SetParent(mirrorSurface, true);
 
-            // Mirror surface normal faces backward into the cabin toward driver (-car.forward with natural driver angle)
+            Vector3 eyePos = driverEyeAnchor != null
+                ? driverEyeAnchor.position
+                : carTransform.TransformPoint(new Vector3(-0.384f, 1.14f, 0.06f));
+
             Vector3 mirrorPos = mirrorSurface.position;
-            Vector3 mirrorNormal = mirrorSurface.forward; // Configured by scene builder to point toward driver/rear
-            Vector3 eyeToMirror = (mirrorPos - mainCamera.transform.position).normalized;
+            Vector3 mirrorNormal = mirrorSurface.forward; // Points backward toward driver/rear
+            Vector3 eyeToMirror = (mirrorPos - eyePos).normalized;
             Vector3 reflectedDir = Vector3.Reflect(eyeToMirror, mirrorNormal).normalized;
 
-            // Keep horizon upright relative to car roof
-            mirrorCam.transform.SetPositionAndRotation(mirrorPos + reflectedDir * 0.08f, Quaternion.LookRotation(reflectedDir, carTransform.up));
+            mirrorCam.transform.SetPositionAndRotation(
+                mirrorPos + reflectedDir * 0.08f,
+                Quaternion.LookRotation(reflectedDir, carTransform.up));
             mirrorCam.fieldOfView = fov;
+            mirrorCam.enabled = planarReflectionsEnabled;
         }
 
         private void UpdateRoadPlanarReflection(bool activeThisFrame)

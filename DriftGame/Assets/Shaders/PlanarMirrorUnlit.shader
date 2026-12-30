@@ -18,6 +18,8 @@ Shader "DriftGame/PlanarMirrorUnlit"
         {
             "RenderType" = "Opaque"
             "RenderPipeline" = "UniversalPipeline"
+            "UniversalMaterialType" = "Unlit"
+            "AlwaysRenderMotionVectors" = "true"
             "Queue" = "Geometry"
         }
 
@@ -90,6 +92,95 @@ Shader "DriftGame/PlanarMirrorUnlit"
                 col *= _MirrorTint.rgb * (_Exposure * edgeVignette);
                 return half4(col, 1.0h);
             }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+
+            ZWrite On
+            ColorMask R
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex DepthVert
+            #pragma fragment DepthFrag
+            #pragma multi_compile_instancing
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                half4  _MirrorTint;
+                half   _Exposure;
+                float  _FlipX;
+                float  _UseObjectSpaceProjection;
+                float4 _MirrorCenterOS;
+                float4 _MirrorRightOS;
+                float4 _MirrorUpOS;
+            CBUFFER_END
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            Varyings DepthVert(Attributes input)
+            {
+                Varyings o;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, o);
+                o.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                return o;
+            }
+
+            half4 DepthFrag(Varyings i) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(i);
+                return 0;
+            }
+            ENDHLSL
+        }
+
+        // Object Motion Vectors pass: ensures CameraAndObjects Motion Blur treats the moving car's
+        // mirrors as stationary relative to the cockpit camera (ZERO motion blur on mirrors!)
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+
+            ZWrite On
+            ZTest LEqual
+            ColorMask RG
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                half4  _MirrorTint;
+                half   _Exposure;
+                float  _FlipX;
+                float  _UseObjectSpaceProjection;
+                float4 _MirrorCenterOS;
+                float4 _MirrorRightOS;
+                float4 _MirrorUpOS;
+            CBUFFER_END
+
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
             ENDHLSL
         }
     }

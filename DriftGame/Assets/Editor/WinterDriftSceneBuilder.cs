@@ -19,6 +19,7 @@ namespace DriftGame.Editor
     /// Forest Drift scene with all 12 required graphics techniques pre-configured and optimized
     /// for Intel UHD Graphics in Unity 6.3 LTS URP.
     /// </summary>
+    [InitializeOnLoad]
     public static class WinterDriftSceneBuilder
     {
         private const string GeneratedFolder = "Assets/Generated";
@@ -26,14 +27,42 @@ namespace DriftGame.Editor
         private const string BmwFbxPath = "Assets/Models/BMW_M5_F10/BMW_M5_F10.fbx";
         private const string BmwTexFolder = "Assets/Models/BMW_M5_F10/Textures";
         private const string OutputScenePath = "Assets/Scenes/WinterDriftNight.unity";
+        private const int SceneSchemaVersion = 6;
+        private const string SceneVersionPrefKey = "DriftGame_BuiltSceneSchemaVersion";
+
+        static WinterDriftSceneBuilder()
+        {
+            EditorApplication.delayCall += TryAutoRebuildIfOutdated;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.EnteredEditMode)
+                EditorApplication.delayCall += TryAutoRebuildIfOutdated;
+        }
+
+        private static void TryAutoRebuildIfOutdated()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying)
+                return;
+            if (EditorPrefs.GetInt(SceneVersionPrefKey, 0) >= SceneSchemaVersion)
+                return;
+
+            EditorPrefs.SetInt(SceneVersionPrefKey, SceneSchemaVersion);
+            Debug.Log($"[BMW Winter Drift] Automatyczna przebudowa sceny do wersji v{SceneSchemaVersion} (szersza droga +20%, nowe drzewa daleko od toru, CarPlay, sztywne lusterka)...");
+            BuildCompleteWinterDriftScene();
+        }
 
         [MenuItem("DriftGame/1. Build Winter Night BMW Drift Scene", priority = 1)]
         public static void BuildCompleteWinterDriftScene()
         {
+            EditorPrefs.SetInt(SceneVersionPrefKey, SceneSchemaVersion);
             try
             {
                 EditorUtility.DisplayProgressBar("BMW Winter Drift Builder", "Przygotowywanie folderów i importerów modelu BMW...", 0.08f);
                 EnsureFolders();
+                CleanupStaleForestChunkAssets();
                 ConfigureBmwImporters();
 
                 EditorUtility.DisplayProgressBar("BMW Winter Drift Builder", "Generowanie proceduralnych map PBR i nocnego nieba HDR...", 0.22f);
@@ -68,6 +97,7 @@ namespace DriftGame.Editor
                 var planar = systemsGo.AddComponent<PlanarReflectionSystem>();
                 planar.mainCamera = bmw.MainCamera;
                 planar.carTransform = bmw.CarController.transform;
+                planar.driverEyeAnchor = bmw.CockpitEyeAnchor;
                 planar.centerMirrorCamera = bmw.CenterMirrorCam;
                 planar.centerMirrorPlane = bmw.CenterMirrorAnchor;
                 planar.leftMirrorCamera = bmw.LeftMirrorCam;
@@ -131,22 +161,30 @@ namespace DriftGame.Editor
             public Texture2D SharpGauges2K;
             public Mesh VolumetricConeMesh;
 
-            // Real extracted & optimized GLB winter nature & roadside props
+            // Real extracted & optimized GLB winter nature & roadside props (strictly the 4 user-selected models!)
+            // 1) spruce_tree.glb (LOD0 + decimated LOD1 — primary roadside & mid-forest conifer)
             public Mesh HeroSpruceBarkMesh;
             public Mesh HeroSpruceFoliageMesh;
+            public Mesh HeroSpruceBarkLod1Mesh;
+            public Mesh HeroSpruceFoliageLod1Mesh;
             public Material HeroSpruceBarkMat;
             public Material HeroSpruceFoliageMat;
 
-            public Mesh[] WinterPackTreeMeshes;
-            public Material WinterPackFoliageMat;
+            // 2) 4_dead_firs_trees_pack_high-poly.glb (4 decimated 3D dead winter firs)
+            public Mesh[] DeadFirMeshes;
+            public Material[] DeadFirMats;
 
-            public Mesh SnowBushMesh;
-            public Material SnowBushMat;
-            public Mesh DeadWinterTreeMesh;
-            public Material DeadWinterTreeMat;
+            // 3) low_poly_winter_tree_pack.glb (distant background skyline ONLY: 36..58m from track!)
+            public Mesh[] DistantWinterPlaneMeshes;
+            public Material DistantWinterPlaneMat;
+            public Mesh DistantWinterBranchMesh;
+            public Material DistantWinterBranchMat;
 
+            // 4) abandoned_snow_carraw.glb (6 snow-buried roadside cars well behind the snowbanks)
             public Mesh AbandonedSnowCarMesh;
             public Material AbandonedSnowCarMat;
+
+            public Material CarPlayScreenMat;
         }
 
         private struct BmwBuildResult
@@ -154,11 +192,56 @@ namespace DriftGame.Editor
             public BmwSnowDriftController CarController;
             public Rigidbody Rigidbody;
             public Camera MainCamera;
+            public Transform CockpitEyeAnchor;
             public Camera CenterMirrorCam;
             public Transform CenterMirrorAnchor;
             public Camera LeftMirrorCam;
             public Transform LeftMirrorAnchor;
             public Camera RoadPlanarCam;
+        }
+
+        private static void CleanupStaleForestChunkAssets()
+        {
+            string genSnowDir = Path.Combine(Directory.GetCurrentDirectory(), GeneratedFolder, "SnowModels");
+            if (!Directory.Exists(genSnowDir)) return;
+
+            string[] stalePatterns =
+            {
+                "WinterForestChunk_*.asset",
+                "HeroSpruceBark_Chunk_*.asset",
+                "HeroSpruceFol_Chunk_*.asset",
+                "HeroSpruceBarkLod1_Chunk_*.asset",
+                "HeroSpruceFolLod1_Chunk_*.asset",
+                "MidSpruceBark_Chunk_*.asset",
+                "MidSpruceFol_Chunk_*.asset",
+                "BgForestWall_Chunk_*.asset",
+                "DeadFirV*_Chunk_*.asset",
+                "WinterPlaneChunk_*.asset",
+                "DistantWinter*_Chunk_*.asset",
+                "SnowyPine*.asset",
+                "SnowyPine*.mat",
+                "SnowyPine*.png",
+                "SnowConifer*.asset",
+                "SnowConifer*.mat",
+                "SnowConifer*.png",
+                "SnowBush*.asset",
+                "SnowBush*.mat",
+                "SnowBush*.png",
+                "DeadTreeChunk_*.asset",
+                "DeadWinterTree_*.asset",
+                "DeadWinterTree_*.mat",
+                "DeadWinterTree_*.png",
+                "WinterTreeVariant_*.asset"
+            };
+
+            foreach (string pattern in stalePatterns)
+            {
+                foreach (string fullPath in Directory.GetFiles(genSnowDir, pattern))
+                {
+                    string rel = $"{GeneratedFolder}/SnowModels/{Path.GetFileName(fullPath)}";
+                    AssetDatabase.DeleteAsset(rel);
+                }
+            }
         }
 
         private static void EnsureFolders()
@@ -360,8 +443,7 @@ namespace DriftGame.Editor
 
             var postRed = new Material(urpLit) { name = "PostRedReflector_PBR", enableInstancing = true };
             postRed.SetColor("_BaseColor", new Color(0.95f, 0.14f, 0.10f, 1f));
-            postRed.EnableKeyword("_EMISSION");
-            postRed.SetColor("_EmissionColor", new Color(1.65f, 0.22f, 0.12f, 1f));
+            EnableUrpEmission(postRed, new Color(1.65f, 0.22f, 0.12f, 1f));
             postRed.SetFloat("_Smoothness", 0.85f);
             CreateOrReplaceAsset(postRed, $"{GeneratedFolder}/PostRedReflector_PBR.mat");
 
@@ -373,8 +455,7 @@ namespace DriftGame.Editor
 
             var bulbMat = new Material(urpLit) { name = "StreetlampBulb_HDR", enableInstancing = true };
             bulbMat.SetColor("_BaseColor", new Color(1f, 0.85f, 0.65f, 1f));
-            bulbMat.EnableKeyword("_EMISSION");
-            bulbMat.SetColor("_EmissionColor", new Color(4.2f, 3.1f, 1.9f, 1f));
+            EnableUrpEmission(bulbMat, new Color(4.2f, 3.1f, 1.9f, 1f));
             CreateOrReplaceAsset(bulbMat, $"{GeneratedFolder}/StreetlampBulb_HDR.mat");
 
             Mesh coneMesh = BuildVolumetricConeMesh(22, 0.11f, 4.2f, 24f);
@@ -547,6 +628,12 @@ namespace DriftGame.Editor
             var mc = roadGo.AddComponent<MeshCollider>();
             mc.sharedMesh = roadMesh;
 
+            // Dedicated pure powder snow material for the deep forest floor (guaranteed ZERO tire-rut stripes on any GPU!)
+            var forestFloorMat = new Material(assets.SnowRoadMat) { name = "ForestFloorSnow_SSS" };
+            forestFloorMat.SetFloat("_ForceOffRoadSnow", 1f);
+            forestFloorMat.SetFloat("_PlanarReflectionIntensity", 0f);
+            CreateOrReplaceAsset(forestFloorMat, $"{GeneratedFolder}/ForestFloorSnow_SSS.mat");
+
             // Seamless ground-level snowy terrain plane meeting the road verge right at y = 0 (no floating track!)
             var floorGo = GameObject.CreatePrimitive(PrimitiveType.Plane);
             floorGo.name = "DeepForestSnowFloor";
@@ -554,7 +641,7 @@ namespace DriftGame.Editor
             floorGo.transform.position = new Vector3(0f, -0.02f, 0f);
             floorGo.transform.localScale = new Vector3(220f, 1f, 220f);
             var floorMr = floorGo.GetComponent<MeshRenderer>();
-            floorMr.sharedMaterial = assets.SnowRoadMat;
+            floorMr.sharedMaterial = forestFloorMat;
             var floorMc = floorGo.GetComponent<MeshCollider>();
             if (floorMc != null) floorMc.enabled = true;
 
@@ -614,13 +701,13 @@ namespace DriftGame.Editor
                 }
             }
 
-            // Place atmospheric winter forest streetlamps (~20 around the circuit) with volumetric fog cones!
-            int lampStride = Mathf.Max(24, nodeCount / 20);
-            for (int i = 10; i < nodeCount; i += lampStride)
+            // Place atmospheric winter forest streetlamps (~56 around the circuit, ~1 every 50m) with volumetric fog cones!
+            int lampStride = Mathf.Max(12, nodeCount / 56);
+            for (int i = 6; i < nodeCount; i += lampStride)
             {
                 var n = nodes[i];
                 int side = ((i / lampStride) % 2 == 0) ? 1 : -1;
-                float poleOff = side * (track.snowbankPeakOffset + 0.9f);
+                float poleOff = side * (track.snowbankPeakOffset + 0.95f);
                 float h = track.EvaluateCrossSectionHeight(i, poleOff, n.CumulativeDistance);
                 Vector3 poleBase = n.Position + n.Right * poleOff + Vector3.up * h;
 
@@ -633,39 +720,39 @@ namespace DriftGame.Editor
                 pole.name = "Pole";
                 Object.DestroyImmediate(pole.GetComponent<Collider>());
                 pole.transform.SetParent(lampRoot.transform, false);
-                pole.transform.localPosition = new Vector3(0f, 3.3f, 0f);
-                pole.transform.localScale = new Vector3(0.16f, 3.3f, 0.16f);
+                pole.transform.localPosition = new Vector3(0f, 3.4f, 0f);
+                pole.transform.localScale = new Vector3(0.16f, 3.4f, 0.16f);
                 pole.GetComponent<MeshRenderer>().sharedMaterial = assets.LampPoleMat;
 
                 var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 arm.name = "Arm";
                 Object.DestroyImmediate(arm.GetComponent<Collider>());
                 arm.transform.SetParent(lampRoot.transform, false);
-                arm.transform.localPosition = new Vector3(0f, 6.45f, 0.95f);
-                arm.transform.localScale = new Vector3(0.11f, 0.11f, 2.0f);
+                arm.transform.localPosition = new Vector3(0f, 6.65f, 1.20f);
+                arm.transform.localScale = new Vector3(0.11f, 0.11f, 2.5f);
                 arm.GetComponent<MeshRenderer>().sharedMaterial = assets.LampPoleMat;
 
                 var head = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 head.name = "LampFixture";
                 Object.DestroyImmediate(head.GetComponent<Collider>());
                 head.transform.SetParent(lampRoot.transform, false);
-                head.transform.localPosition = new Vector3(0f, 6.38f, 1.85f);
-                head.transform.localScale = new Vector3(0.32f, 0.08f, 0.52f);
+                head.transform.localPosition = new Vector3(0f, 6.58f, 2.35f);
+                head.transform.localScale = new Vector3(0.34f, 0.08f, 0.54f);
                 head.GetComponent<MeshRenderer>().sharedMaterial = assets.LampBulbEmissiveMat;
 
-                // Warm winter streetlamp Spot Light
+                // Warm winter streetlamp Spot Light lighting the widened road nicely
                 var spotGo = new GameObject("StreetlampSpotLight");
                 spotGo.transform.SetParent(lampRoot.transform, false);
-                spotGo.transform.localPosition = new Vector3(0f, 6.30f, 1.85f);
+                spotGo.transform.localPosition = new Vector3(0f, 6.50f, 2.35f);
                 spotGo.transform.localRotation = Quaternion.Euler(78f, 0f, 0f);
                 var spot = spotGo.AddComponent<Light>();
                 spot.type = LightType.Spot;
                 spot.color = new Color(1.0f, 0.80f, 0.56f);
-                spot.intensity = 58f;
-                spot.range = 21f;
-                spot.spotAngle = 92f;
-                spot.innerSpotAngle = 42f;
-                spot.shadows = LightShadows.None; // Keeps laptop FPS locked at 60 while headlights & moon cast soft shadows!
+                spot.intensity = 76f;
+                spot.range = 25f;
+                spot.spotAngle = 98f;
+                spot.innerSpotAngle = 48f;
+                spot.shadows = LightShadows.None; // Keeps FPS locked at 60 while headlights & moon cast soft shadows!
                 spotGo.AddComponent<UniversalAdditionalLightData>();
 
                 // Volumetric Streetlamp Fog Cone [Requirement #10]
@@ -673,7 +760,7 @@ namespace DriftGame.Editor
                 coneGo.transform.SetParent(spotGo.transform, false);
                 coneGo.transform.localPosition = Vector3.zero;
                 coneGo.transform.localRotation = Quaternion.identity;
-                coneGo.transform.localScale = new Vector3(1.15f, 1.15f, 0.36f);
+                coneGo.transform.localScale = new Vector3(1.22f, 1.22f, 0.38f);
                 coneGo.AddComponent<MeshFilter>().sharedMesh = assets.VolumetricConeMesh;
                 var coneMr = coneGo.AddComponent<MeshRenderer>();
                 coneMr.sharedMaterial = assets.VolumetricLampMat;
@@ -698,9 +785,9 @@ namespace DriftGame.Editor
 
             float[] crossOffsets =
             {
-                -mw, -22.0f, -16.0f, -11.0f, -bt - 1.1f, -bt, -pk - 0.55f, -pk, -rw - 0.70f, -rw, -rw + 0.45f,
-                -2.1f, -1.25f, -0.55f, 0f, 0.55f, 1.25f, 2.1f,
-                rw - 0.45f, rw, rw + 0.70f, pk, pk + 0.55f, bt, bt + 1.1f, 11.0f, 16.0f, 22.0f, mw
+                -mw, -27.0f, -20.0f, -14.0f, -bt - 1.3f, -bt, -pk - 0.65f, -pk, -rw - 0.80f, -rw, -rw + 0.50f,
+                -2.6f, -1.55f, -0.65f, 0f, 0.65f, 1.55f, 2.6f,
+                rw - 0.50f, rw, rw + 0.80f, pk, pk + 0.65f, bt, bt + 1.3f, 14.0f, 20.0f, 27.0f, mw
             };
 
             int cols = crossOffsets.Length;
@@ -708,6 +795,7 @@ namespace DriftGame.Editor
 
             var vertices = new Vector3[rows * cols];
             var uvs = new Vector2[rows * cols];
+            var colors = new Color[rows * cols];
             var triangles = new int[ringCount * (cols - 1) * 6];
 
             for (int r = 0; r < rows; r++)
@@ -720,20 +808,21 @@ namespace DriftGame.Editor
                 for (int c = 0; c < cols; c++)
                 {
                     float lat = crossOffsets[c];
+                    float absLat = Mathf.Abs(lat);
                     float localH = track.EvaluateCrossSectionHeight(nodeIdx, lat, alongDist);
 
                     Vector3 worldPt = node.Position + node.Right * lat + Vector3.up * localH;
                     int vIdx = r * cols + c;
                     vertices[vIdx] = worldPt;
 
-                    // Map plowed road + inner snowbanks [-pk..+pk] into [0..1] U so tire ruts align perfectly with road lanes
-                    float uCoord;
-                    if (Mathf.Abs(lat) <= pk)
-                        uCoord = Mathf.InverseLerp(-pk, pk, lat);
-                    else
-                        uCoord = (lat < 0f) ? -(Mathf.Abs(lat) - pk) * 0.12f : 1f + (lat - pk) * 0.12f;
-
+                    // Map plowed road + inner snowbanks [-pk..+pk] into [0..1] U so tire ruts align with lanes;
+                    // fade vertex color R (offRoadMask) to 1.0 past the snowbank peak so WinterSnowSSS renders
+                    // seamless untouched powder snow outside the road (ZERO repeating off-road tire stripes!).
+                    float uCoord = Mathf.Clamp01(Mathf.InverseLerp(-pk, pk, lat));
                     uvs[vIdx] = new Vector2(uCoord, vCoord);
+
+                    float offRoadMask = ProceduralNoise.SmoothRange(rw + 0.35f, pk + 0.35f, absLat);
+                    colors[vIdx] = new Color(offRoadMask, 0f, 0f, 1f);
                 }
             }
 
@@ -766,6 +855,7 @@ namespace DriftGame.Editor
             };
             mesh.vertices = vertices;
             mesh.uv = uvs;
+            mesh.colors = colors;
             mesh.triangles = triangles;
             mesh.RecalculateNormals();
             mesh.RecalculateTangents();
@@ -858,10 +948,18 @@ namespace DriftGame.Editor
 
             bmwInstance.transform.position += new Vector3(-fullCarBounds.center.x, -lowestWheelY, -fullCarBounds.center.z);
 
-            // 3. Upgrade all BMW M5 F10 materials to crisp URP PBR + glowing amber night gauges + transparent glass + planar mirrors
+            // 3. Upgrade all BMW M5 F10 materials to crisp URP PBR + glowing night gauges + dynamic crimson brake & 3rd stop lights + planar mirrors
             Renderer centerMirrorRenderer = null;
             Renderer leftMirrorRenderer = null;
-            UpgradeBmwMaterialsToUrp(bmwInstance, assets, out centerMirrorRenderer, out leftMirrorRenderer);
+            UpgradeBmwMaterialsToUrp(
+                bmwInstance,
+                assets,
+                out centerMirrorRenderer,
+                out leftMirrorRenderer,
+                out Material taillightRunningBrakeMat,
+                out Material thirdBrakeLightMat);
+            driftCtrl.taillightEmissiveMat = taillightRunningBrakeMat;
+            driftCtrl.thirdBrakeLightMat = thirdBrakeLightMat;
 
             // 4. Rig the 4 Wheels with proper centered SteerPivot & SpinPivot + Raycast Suspension Mounts
             RigFourWheels(carRoot.transform, visualRoot.transform, bmwInstance.transform, driftCtrl);
@@ -869,9 +967,15 @@ namespace DriftGame.Editor
             // 5. Rig the Steering Wheel around its true tilted steering column axis
             cockpitCtrl.steeringWheelPivot = RigSteeringWheelPivot(visualRoot.transform, bmwInstance.transform, out Bounds steeringRimBounds);
 
-            // 6. Rig the Speedometer & Tachometer 3D Needles around their dial hubs
-            cockpitCtrl.speedNeedlePivot = RigGaugeNeedlePivot(visualRoot.transform, bmwInstance.transform, "speed_min_gauge_needle", "SpeedNeedlePivot");
-            cockpitCtrl.tachNeedlePivot = RigGaugeNeedlePivot(visualRoot.transform, bmwInstance.transform, "tach_min_gauge_needle", "TachNeedlePivot");
+            // 6. Rig the Speedometer & Tachometer 3D Needles (plus their center hub caps) around exact dial pivots & dial face normal
+            cockpitCtrl.speedNeedlePivot = RigGaugeNeedlePivot(visualRoot.transform, bmwInstance.transform, "speed_min_gauge_needle", "speed_min_plastic", "SpeedNeedlePivot");
+            cockpitCtrl.tachNeedlePivot = RigGaugeNeedlePivot(visualRoot.transform, bmwInstance.transform, "tach_min_gauge_needle", "tach_min_plastic", "TachNeedlePivot");
+
+            // 6b. Mount Apple CarPlay display cleanly inside the BMW M5 F10 center dashboard iDrive monitor bezel
+            InstallCarPlayMonitorScreen(carRoot.transform, visualRoot.transform, bmwInstance.transform, assets.CarPlayScreenMat);
+
+            // 6c. Mount crisp high-mount 3rd brake LED bar right in the BMW M5 F10 top rear-window slot (lights up bright red on 'S')
+            InstallThirdBrakeLedBar(carRoot.transform, visualRoot.transform, bmwInstance.transform, thirdBrakeLightMat);
 
             // 7. Chassis BoxCollider with low-friction PhysicsMaterial so climbing snowbanks cushions smoothly without snagging
             var lowFrictionMat = new PhysicsMaterial("BmwChassisSnowSlide")
@@ -965,6 +1069,7 @@ namespace DriftGame.Editor
                 CarController = driftCtrl,
                 Rigidbody = rb,
                 MainCamera = mainCam,
+                CockpitEyeAnchor = cockpitEyeGo.transform,
                 CenterMirrorCam = centerMirrorCam,
                 CenterMirrorAnchor = centerMirrorAnchor,
                 LeftMirrorCam = leftMirrorCam,
@@ -977,7 +1082,9 @@ namespace DriftGame.Editor
             GameObject bmwInstance,
             GeneratedAssets assets,
             out Renderer centerMirrorRenderer,
-            out Renderer leftMirrorRenderer)
+            out Renderer leftMirrorRenderer,
+            out Material taillightRunningBrakeMat,
+            out Material thirdBrakeLightMat)
         {
             centerMirrorRenderer = null;
             leftMirrorRenderer = null;
@@ -991,6 +1098,29 @@ namespace DriftGame.Editor
             Texture2D stitchNrm = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/stitches_nrm.png");
             Texture2D underTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/undercarriage.png");
             Texture2D frameTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/bumper_frame.png");
+
+            // Dedicated dynamic BMW rear lighting materials:
+            // 1) Main taillights (restrained deep ruby-red night glow when idle, flares bright crimson when pressing 'S')
+            taillightRunningBrakeMat = new Material(urpLit) { name = "BMW_taillight_running_brake" };
+            if (lightsTex != null) taillightRunningBrakeMat.SetTexture("_BaseMap", lightsTex);
+            taillightRunningBrakeMat.SetColor("_BaseColor", new Color(0.32f, 0.008f, 0.005f, 1f));
+            EnableUrpEmission(taillightRunningBrakeMat, new Color(0.55f, 0.004f, 0.002f, 1f));
+            taillightRunningBrakeMat.SetFloat("_Smoothness", 0.92f);
+            CreateOrReplaceAsset(taillightRunningBrakeMat, $"{CarMaterialsFolder}/BMW_taillight_running_brake.mat");
+
+            // 2) Long horizontal 3rd center stop LED bar at the top of the rear window (no dark EmissionMap so it glows identically to brake lights on 'S'!)
+            thirdBrakeLightMat = new Material(urpLit) { name = "BMW_third_brake_light" };
+            thirdBrakeLightMat.SetColor("_BaseColor", new Color(0.14f, 0.004f, 0.004f, 1f));
+            EnableUrpEmission(thirdBrakeLightMat, new Color(0.002f, 0f, 0f, 1f)); // Non-zero epsilon keeps BakedEmissive valid on save while visually OFF
+            thirdBrakeLightMat.SetFloat("_Smoothness", 0.90f);
+            CreateOrReplaceAsset(thirdBrakeLightMat, $"{CarMaterialsFolder}/BMW_third_brake_light.mat");
+
+            // 3) Passive dark ruby reflectors in the lower rear bumper (NOT emissive bulbs!)
+            var bumperReflectorMat = new Material(urpLit) { name = "BMW_bumper_reflector_red" };
+            if (lightsTex != null) bumperReflectorMat.SetTexture("_BaseMap", lightsTex);
+            bumperReflectorMat.SetColor("_BaseColor", new Color(0.30f, 0.010f, 0.008f, 1f));
+            bumperReflectorMat.SetFloat("_Smoothness", 0.90f);
+            CreateOrReplaceAsset(bumperReflectorMat, $"{CarMaterialsFolder}/BMW_bumper_reflector_red.mat");
 
             var cache = new Dictionary<string, Material>();
 
@@ -1025,6 +1155,28 @@ namespace DriftGame.Editor
                     leftMirrorRenderer = r;
                     ConfigureMirrorObjectSpaceProjection(r, assets.LeftMirrorMat);
                     r.sharedMaterial = assets.LeftMirrorMat;
+                    continue;
+                }
+
+                // Dedicated BMW rear brake/tail lighting assignments:
+                if (objName.Contains("body_tail_light_lod0"))
+                {
+                    r.sharedMaterial = thirdBrakeLightMat;
+                    continue;
+                }
+                if (objName.Contains("bumperra_detail_glass_red"))
+                {
+                    r.sharedMaterial = bumperReflectorMat;
+                    continue;
+                }
+                if (objName.Contains("glassltl_detail_glass_red")
+                    || objName.Contains("glassrtl_detail_glass_red")
+                    || objName.Contains("taillightr_detail_glass_red")
+                    || objName.Contains("trunk_detail_glass_red")
+                    || objName.Contains("taillightl_tail_light")
+                    || objName.Contains("taillightr_tail_light"))
+                {
+                    r.sharedMaterial = taillightRunningBrakeMat;
                     continue;
                 }
 
@@ -1073,44 +1225,49 @@ namespace DriftGame.Editor
 
             if (key.Contains("gauge_emissive"))
             {
-                // Razor-sharp 2048x2048 BMW M5 F10 backlit dials: high-contrast warm white/amber so every number & ///M badge is super clear!
+                // Razor-sharp 2048x2048 BMW M5 F10 backlit dials: crisp luminous white-amber numbers & ///M markings on pure black dial face!
                 Texture2D dialTex = sharpGauges2K != null ? sharpGauges2K : interiorTex;
                 if (dialTex != null) mat.SetTexture("_BaseMap", dialTex);
-                mat.SetColor("_BaseColor", Color.black); // Pure unlit-style emissive face so external shadows/lights never wash out numbers!
-                mat.EnableKeyword("_EMISSION");
-                if (dialTex != null) mat.SetTexture("_EmissionMap", dialTex);
-                mat.SetColor("_EmissionColor", new Color(1.0f, 0.78f, 0.50f) * 1.24f);
+                mat.SetColor("_BaseColor", Color.black); // Pure emissive dial face so external shadows/lights never wash out numbers!
+                EnableUrpEmission(mat, new Color(1.65f, 1.45f, 1.18f, 1f), dialTex);
                 mat.SetFloat("_Smoothness", 0.0f); // Zero specular hotspot on the dial face itself!
                 mat.SetFloat("_SpecularHighlights", 0f);
                 mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                mat.SetFloat("_EnvironmentReflections", 0f);
+                mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
                 return mat;
             }
 
             if (key.Contains("gauge_needle"))
             {
-                if (interiorTex != null) mat.SetTexture("_BaseMap", interiorTex);
-                mat.SetColor("_BaseColor", new Color(1f, 0.16f, 0.06f));
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", new Color(1.0f, 0.22f, 0.06f) * 1.85f);
+                // Deep vivid BMW M crimson-red glowing needles (near-zero G/B so ACES keeps them pure red, not orange!)
+                mat.SetColor("_BaseColor", new Color(0.95f, 0.02f, 0.01f, 1f));
+                EnableUrpEmission(mat, new Color(2.4f, 0.03f, 0.01f, 1f));
                 mat.SetFloat("_Smoothness", 0.15f);
+                mat.SetFloat("_EnvironmentReflections", 0f);
+                mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
                 return mat;
             }
 
             if (key.Contains("digital_gauge"))
             {
+                // Pure matte black — removes the blank solid orange half-moon patches under the speedo/tach dials!
                 mat.SetColor("_BaseColor", Color.black);
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", new Color(0.28f, 0.09f, 0.02f, 1f));
+                mat.DisableKeyword("_EMISSION");
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+                mat.SetColor("_EmissionColor", Color.black);
                 mat.SetFloat("_Smoothness", 0.0f);
+                mat.SetFloat("_SpecularHighlights", 0f);
+                mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                mat.SetFloat("_EnvironmentReflections", 0f);
+                mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
                 return mat;
             }
 
             if (key.Contains("head_light"))
             {
                 if (lightsTex != null) mat.SetTexture("_BaseMap", lightsTex);
-                mat.EnableKeyword("_EMISSION");
-                if (lightsTex != null) mat.SetTexture("_EmissionMap", lightsTex);
-                mat.SetColor("_EmissionColor", new Color(1.8f, 2.1f, 2.6f));
+                EnableUrpEmission(mat, new Color(1.8f, 2.1f, 2.6f, 1f), lightsTex);
                 mat.SetFloat("_Smoothness", 0.9f);
                 return mat;
             }
@@ -1118,9 +1275,8 @@ namespace DriftGame.Editor
             if (key.Contains("tail_light") || key.Contains("detail_glass_red"))
             {
                 if (lightsTex != null) mat.SetTexture("_BaseMap", lightsTex);
-                mat.SetColor("_BaseColor", new Color(1f, 0.12f, 0.08f));
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", new Color(2.4f, 0.14f, 0.06f));
+                mat.SetColor("_BaseColor", new Color(0.32f, 0.008f, 0.005f, 1f));
+                EnableUrpEmission(mat, new Color(0.55f, 0.004f, 0.002f, 1f));
                 mat.SetFloat("_Smoothness", 0.92f);
                 return mat;
             }
@@ -1447,13 +1603,26 @@ namespace DriftGame.Editor
             return pivotGo.transform;
         }
 
-        private static Transform RigGaugeNeedlePivot(Transform visualRoot, Transform bmwModel, string needleKeyword, string pivotName)
+        private static Transform RigGaugeNeedlePivot(
+            Transform visualRoot,
+            Transform bmwModel,
+            string needleKeyword,
+            string hubCapKeyword,
+            string pivotName)
         {
             var needleParts = new List<Renderer>();
+            var hubCapParts = new List<Renderer>();
+            Renderer gaugeFaceRenderer = null;
+
             foreach (var r in bmwModel.GetComponentsInChildren<Renderer>(true))
             {
-                if (r.gameObject.name.ToLowerInvariant().Contains(needleKeyword))
+                string lower = r.gameObject.name.ToLowerInvariant();
+                if (lower.Contains(needleKeyword))
                     needleParts.Add(r);
+                else if (!string.IsNullOrEmpty(hubCapKeyword) && lower.Contains(hubCapKeyword))
+                    hubCapParts.Add(r);
+                else if (lower.Contains("interior_gauge_emissive"))
+                    gaugeFaceRenderer = r;
             }
 
             if (needleParts.Count == 0) return null;
@@ -1461,7 +1630,7 @@ namespace DriftGame.Editor
             Bounds nb = needleParts[0].bounds;
             for (int i = 1; i < needleParts.Count; i++) nb.Encapsulate(needleParts[i].bounds);
 
-            // At 0 km/h & 0 RPM on BMW M5 F10 gauges, needles point down-and-left (7:30 position),
+            // At 0 km/h & 0 RPM on BMW M5 F10 gauges, needles point down-and-left (~8:00 position),
             // so the dial center cap sits near the upper-right corner of the needle bounding box.
             Vector3 hubPos = new Vector3(
                 Mathf.Lerp(nb.min.x, nb.max.x, 0.84f),
@@ -1469,39 +1638,267 @@ namespace DriftGame.Editor
                 nb.center.z
             );
 
-            // Refine hub position using vertex cluster density around the circular needle cap if mesh is readable
-            var mf = needleParts[0].GetComponent<MeshFilter>();
-            if (mf != null && mf.sharedMesh != null && mf.sharedMesh.isReadable)
+            // Best source for exact rotational center: the circular plastic needle hub cap (e.g. speed_min_plastic / tach_min_plastic)
+            bool usedHubCap = false;
+            if (hubCapParts.Count > 0)
             {
-                Vector3[] verts = mf.sharedMesh.vertices;
-                Vector3 sum = Vector3.zero;
-                int count = 0;
-                float midX = nb.center.x;
-                float midY = nb.center.y;
-                foreach (var v in verts)
+                Bounds hb = hubCapParts[0].bounds;
+                for (int i = 1; i < hubCapParts.Count; i++) hb.Encapsulate(hubCapParts[i].bounds);
+                float maxDim = Mathf.Max(hb.size.x, Mathf.Max(hb.size.y, hb.size.z));
+                if (maxDim > 0.002f && maxDim < 0.08f)
                 {
-                    Vector3 wv = needleParts[0].transform.TransformPoint(v);
-                    if (wv.x >= midX && wv.y >= midY)
+                    hubPos = hb.center;
+                    usedHubCap = true;
+                }
+            }
+
+            // Fallback: refine hub position using vertex cluster density around the circular needle cap if mesh is readable
+            if (!usedHubCap)
+            {
+                var mf = needleParts[0].GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null && mf.sharedMesh.isReadable)
+                {
+                    Vector3[] verts = mf.sharedMesh.vertices;
+                    Vector3 sum = Vector3.zero;
+                    int count = 0;
+                    float midX = nb.center.x;
+                    float midY = nb.center.y;
+                    foreach (var v in verts)
                     {
-                        sum += wv;
-                        count++;
+                        Vector3 wv = needleParts[0].transform.TransformPoint(v);
+                        if (wv.x >= midX && wv.y >= midY)
+                        {
+                            sum += wv;
+                            count++;
+                        }
+                    }
+                    if (count > 3) hubPos = sum / count;
+                }
+            }
+
+            // Determine exact gauge dial plane axis (pointing forward into the dashboard) directly from dial face mesh normals
+            Vector3 dialAxisIntoDash = new Vector3(0f, -0.24f, 0.97f).normalized;
+            if (gaugeFaceRenderer != null)
+            {
+                var faceMf = gaugeFaceRenderer.GetComponent<MeshFilter>();
+                if (faceMf != null && faceMf.sharedMesh != null && faceMf.sharedMesh.isReadable)
+                {
+                    Vector3[] norms = faceMf.sharedMesh.normals;
+                    Vector3 nSum = Vector3.zero;
+                    Transform ft = gaugeFaceRenderer.transform;
+                    for (int i = 0; i < norms.Length; i++)
+                    {
+                        Vector3 wn = ft.TransformDirection(norms[i]);
+                        // Keep normals facing along car Z (exclude side bevel edges)
+                        if (Mathf.Abs(wn.z) > 0.55f)
+                            nSum += (wn.z >= 0f) ? wn : -wn;
+                    }
+                    if (nSum.sqrMagnitude > 0.01f)
+                    {
+                        dialAxisIntoDash = nSum.normalized;
+                        // Keep X zeroed so rotation stays symmetric with car chassis
+                        dialAxisIntoDash = new Vector3(0f, dialAxisIntoDash.y, Mathf.Abs(dialAxisIntoDash.z)).normalized;
                     }
                 }
-                if (count > 3) hubPos = sum / count;
             }
 
             var pivotGo = new GameObject(pivotName);
             pivotGo.transform.SetParent(visualRoot, false);
             pivotGo.transform.position = hubPos;
-            // Gauge cluster face tilts slightly upward (~14 deg) toward driver's eyes
-            pivotGo.transform.rotation = Quaternion.LookRotation(new Vector3(0f, -0.24f, 0.97f).normalized, Vector3.up);
+            pivotGo.transform.rotation = Quaternion.LookRotation(dialAxisIntoDash, Vector3.up);
 
             foreach (var r in needleParts)
-            {
                 r.transform.SetParent(pivotGo.transform, true);
+            if (usedHubCap)
+            {
+                foreach (var r in hubCapParts)
+                    r.transform.SetParent(pivotGo.transform, true);
             }
 
+            Debug.Log($"[BMW Winter Drift] Zrigowano wskazówkę {pivotName}: pivot={hubPos}, axis={dialAxisIntoDash}, usedHubCap={usedHubCap}");
             return pivotGo.transform;
+        }
+
+        private static void InstallCarPlayMonitorScreen(
+            Transform carRoot,
+            Transform visualRoot,
+            Transform bmwModel,
+            Material carPlayMat)
+        {
+            if (carPlayMat == null) return;
+
+            // Auto-detect the exact 2 coplanar iDrive widescreen triangles baked inside bmw_m5_12_cockpit_interior_plastic_
+            var screenVerts = new List<Vector3>(8);
+            Vector3 avgNormal = Vector3.zero;
+            int triFound = 0;
+
+            foreach (var r in bmwModel.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!r.gameObject.name.ToLowerInvariant().Contains("cockpit_interior_plastic")) continue;
+                var mf = r.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+
+                Mesh m = mf.sharedMesh;
+                Vector3[] verts = m.vertices;
+                int[] tris = m.triangles;
+                Transform tf = r.transform;
+
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    Vector3 a = carRoot.InverseTransformPoint(tf.TransformPoint(verts[tris[t]]));
+                    Vector3 b = carRoot.InverseTransformPoint(tf.TransformPoint(verts[tris[t + 1]]));
+                    Vector3 c = carRoot.InverseTransformPoint(tf.TransformPoint(verts[tris[t + 2]]));
+
+                    Vector3 center = (a + b + c) / 3f;
+                    // Center dashboard iDrive monitor zone in grounded BMW carRoot space
+                    if (center.x < -0.22f || center.x > 0.22f || center.y < 0.80f || center.y > 1.08f || center.z < 0.30f || center.z > 0.90f)
+                        continue;
+
+                    Vector3 cross = Vector3.Cross(b - a, c - a);
+                    float area = cross.magnitude * 0.5f;
+                    if (area < 0.008f) continue;
+
+                    Vector3 n = cross.normalized;
+                    if (Mathf.Abs(n.z) < 0.65f) continue;
+                    // Ensure normal points backward toward the driver (-Z in carRoot)
+                    if (n.z > 0f) n = -n;
+
+                    screenVerts.Add(a);
+                    screenVerts.Add(b);
+                    screenVerts.Add(c);
+                    avgNormal += n;
+                    triFound++;
+                }
+            }
+
+            Vector3 bl, br, tl, tr;
+            Vector3 screenNormal;
+
+            if (triFound >= 2 && screenVerts.Count >= 6)
+            {
+                screenNormal = avgNormal.normalized;
+                Vector3 screenCenter = Vector3.zero;
+                for (int i = 0; i < screenVerts.Count; i++) screenCenter += screenVerts[i];
+                screenCenter /= screenVerts.Count;
+
+                // Construct orthonormal screen basis with Right (+X) and Up (+Y) as viewed by the driver
+                Vector3 screenRight = Vector3.Cross(Vector3.up, -screenNormal).normalized;
+                if (screenRight.x < 0f) screenRight = -screenRight;
+                Vector3 screenUp = Vector3.Cross(-screenNormal, screenRight).normalized;
+                if (screenUp.y < 0f) screenUp = -screenUp;
+
+                float minU = float.MaxValue, maxU = float.MinValue;
+                float minV = float.MaxValue, maxV = float.MinValue;
+                for (int i = 0; i < screenVerts.Count; i++)
+                {
+                    Vector3 d = screenVerts[i] - screenCenter;
+                    float u = Vector3.Dot(d, screenRight);
+                    float v = Vector3.Dot(d, screenUp);
+                    if (u < minU) minU = u;
+                    if (u > maxU) maxU = u;
+                    if (v < minV) minV = v;
+                    if (v > maxV) maxV = v;
+                }
+
+                // Subtle 1.8% inset so the glowing CarPlay panel sits cleanly inside the matte bezel + 2.5mm forward to prevent z-fighting
+                float padU = (maxU - minU) * 0.018f;
+                float padV = (maxV - minV) * 0.018f;
+                minU += padU; maxU -= padU;
+                minV += padV; maxV -= padV;
+
+                Vector3 lift = screenNormal * 0.0025f;
+                bl = screenCenter + screenRight * minU + screenUp * minV + lift;
+                br = screenCenter + screenRight * maxU + screenUp * minV + lift;
+                tl = screenCenter + screenRight * minU + screenUp * maxV + lift;
+                tr = screenCenter + screenRight * maxU + screenUp * maxV + lift;
+
+                Debug.Log($"[BMW Winter Drift] Wykryto monitor iDrive ({triFound} trójkąty): center={screenCenter}, size=({maxU - minU:F3}m x {maxV - minV:F3}m), normal={screenNormal}");
+            }
+            else
+            {
+                // Exact fallback placement matching BMW M5 F10 center dashboard recess
+                Vector3 c = new Vector3(0.015f, 0.945f, 0.655f);
+                screenNormal = new Vector3(-0.11f, 0.44f, -0.89f).normalized;
+                Vector3 rAxis = Vector3.Cross(Vector3.up, -screenNormal).normalized;
+                Vector3 uAxis = Vector3.Cross(-screenNormal, rAxis).normalized;
+                float hw = 0.120f;
+                float hh = 0.045f;
+                bl = c - rAxis * hw - uAxis * hh;
+                br = c + rAxis * hw - uAxis * hh;
+                tl = c - rAxis * hw + uAxis * hh;
+                tr = c + rAxis * hw + uAxis * hh;
+                Debug.LogWarning("[BMW Winter Drift] Użyto zapasowej pozycji ekranu CarPlay na desce BMW.");
+            }
+
+            var mesh = new Mesh { name = "BMW_CarPlay_ScreenMesh" };
+            mesh.vertices = new[] { bl, br, tl, tr };
+            mesh.normals = new[] { screenNormal, screenNormal, screenNormal, screenNormal };
+            mesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f)
+            };
+            // Front face visible from driver (-Z looking +Z)
+            mesh.triangles = new[] { 0, 2, 1, 1, 2, 3 };
+            mesh.RecalculateBounds();
+            CreateOrReplaceAsset(mesh, $"{GeneratedFolder}/BMW_CarPlay_ScreenMesh.asset");
+
+            var screenGo = new GameObject("BMW_CarPlay_Monitor");
+            screenGo.transform.SetParent(visualRoot, false);
+            screenGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = screenGo.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = carPlayMat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mr.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
+        }
+
+        private static void InstallThirdBrakeLedBar(
+            Transform carRoot,
+            Transform visualRoot,
+            Transform bmwModel,
+            Material thirdBrakeLightMat)
+        {
+            if (thirdBrakeLightMat == null) return;
+
+            // Locate the BMW M5 F10 model's built-in 3rd stop light slot at the top center of the rear windshield
+            Renderer slotRenderer = null;
+            foreach (var r in bmwModel.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.gameObject.name.ToLowerInvariant().Contains("body_tail_light_lod0"))
+                {
+                    slotRenderer = r;
+                    break;
+                }
+            }
+
+            Vector3 localPos = new Vector3(0f, 1.345f, -1.295f);
+            float barWidth = 0.40f;
+            if (slotRenderer != null)
+            {
+                Bounds sb = slotRenderer.bounds;
+                localPos = carRoot.InverseTransformPoint(sb.center) + new Vector3(0f, -0.003f, -0.014f);
+                barWidth = Mathf.Clamp(sb.size.x * 1.06f, 0.36f, 0.46f);
+            }
+
+            var ledBarGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ledBarGo.name = "BMW_ThirdBrakeLedBar";
+            Object.DestroyImmediate(ledBarGo.GetComponent<Collider>());
+            ledBarGo.transform.SetParent(visualRoot, false);
+            ledBarGo.transform.localPosition = localPos;
+            // Subtle tilt matching the rear windshield slope so the luminous LED bar faces cleanly rearward
+            ledBarGo.transform.localRotation = Quaternion.Euler(18f, 0f, 0f);
+            ledBarGo.transform.localScale = new Vector3(barWidth, 0.022f, 0.016f);
+
+            var mr = ledBarGo.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = thirdBrakeLightMat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mr.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
+
+            Debug.Log($"[BMW Winter Drift] Zamontowano górny LED bar STOP: pos={localPos}, szerokość={barWidth:F3}m");
         }
 
         private static void SetupCarLightsAndParticles(
@@ -1563,9 +1960,9 @@ namespace DriftGame.Editor
                 blGo.transform.localRotation = Quaternion.Euler(14f, 180f, 0f);
                 var spot = blGo.AddComponent<Light>();
                 spot.type = LightType.Spot;
-                spot.color = new Color(1.0f, 0.08f, 0.04f);
-                spot.intensity = 1.2f;
-                spot.range = 4.8f;
+                spot.color = new Color(1.0f, 0.018f, 0.006f); // Deep pure BMW crimson red (no orange shift!)
+                spot.intensity = 0.35f;
+                spot.range = 5.4f;
                 spot.spotAngle = 112f;
                 spot.innerSpotAngle = 55f;
                 spot.shadows = LightShadows.None;
@@ -1841,8 +2238,57 @@ namespace DriftGame.Editor
             mat.renderQueue = (int)RenderQueue.Transparent;
         }
 
+        private static void EnableUrpEmission(Material mat, Color emissionColor, Texture emissionMap = null)
+        {
+            // Unity 6 / URP 17 BaseShaderGUI.SetMaterialKeywords strips _EMISSION whenever
+            // (globalIlluminationFlags & AnyEmissive) == 0 (default new Material starts with EmissiveIsBlack = 4!).
+            mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+            if (emissionMap != null)
+                mat.SetTexture("_EmissionMap", emissionMap);
+            mat.SetColor("_EmissionColor", emissionColor);
+            mat.EnableKeyword("_EMISSION");
+            if (mat.HasProperty("_EmissionEnabled"))
+                mat.SetFloat("_EmissionEnabled", 1f);
+        }
+
         private static void ExtractAndOptimizeSnowGlbAssets(ref GeneratedAssets assets)
         {
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+
+            // 0. Import Apple CarPlay screen PNG from raw_models/carplay/carplay_pultpit.png
+            string carPlaySrc = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "raw_models", "carplay", "carplay_pultpit.png"));
+            if (File.Exists(carPlaySrc))
+            {
+                string carPlayAssetPath = $"{GeneratedFolder}/BMW_CarPlay_Screen.png";
+                string carPlayDest = Path.Combine(Directory.GetCurrentDirectory(), carPlayAssetPath);
+                File.Copy(carPlaySrc, carPlayDest, overwrite: true);
+                AssetDatabase.ImportAsset(carPlayAssetPath, ImportAssetOptions.ForceSynchronousImport);
+                if (AssetImporter.GetAtPath(carPlayAssetPath) is TextureImporter cpTi)
+                {
+                    cpTi.textureType = TextureImporterType.Default;
+                    cpTi.sRGBTexture = true;
+                    cpTi.mipmapEnabled = false;
+                    cpTi.maxTextureSize = 2048;
+                    cpTi.textureCompression = TextureImporterCompression.Uncompressed;
+                    cpTi.filterMode = FilterMode.Bilinear;
+                    cpTi.wrapMode = TextureWrapMode.Clamp;
+                    cpTi.SaveAndReimport();
+                }
+
+                Texture2D cpTex = AssetDatabase.LoadAssetAtPath<Texture2D>(carPlayAssetPath);
+                var cpMat = new Material(urpLit) { name = "BMW_CarPlay_Screen" };
+                if (cpTex != null) cpMat.SetTexture("_BaseMap", cpTex);
+                cpMat.SetColor("_BaseColor", Color.black);
+                EnableUrpEmission(cpMat, new Color(1.12f, 1.12f, 1.12f, 1f), cpTex);
+                cpMat.SetFloat("_Smoothness", 0.06f);
+                cpMat.SetFloat("_SpecularHighlights", 0f);
+                cpMat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                cpMat.SetFloat("_EnvironmentReflections", 0f);
+                cpMat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+                CreateOrReplaceAsset(cpMat, $"{CarMaterialsFolder}/BMW_CarPlay_Screen.mat");
+                assets.CarPlayScreenMat = cpMat;
+            }
+
             string snowFolder = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "raw_models", "snow"));
             if (!Directory.Exists(snowFolder))
             {
@@ -1851,12 +2297,11 @@ namespace DriftGame.Editor
             }
 
             Shader foliageCutoutSss = Shader.Find("DriftGame/WinterFoliageCutoutSSS");
-            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
             string genSnowFolder = $"{GeneratedFolder}/SnowModels";
             if (!AssetDatabase.IsValidFolder(genSnowFolder))
                 AssetDatabase.CreateFolder(GeneratedFolder, "SnowModels");
 
-            // 1. Hero Foreground Spruce (spruce_tree.glb — 10k tris, textures capped to 512px compressed)
+            // 1. Primary Roadside & Mid-Forest 3D Spruce (spruce_tree.glb — LOD0 full detail + decimated LOD1 for dense 60 FPS coverage!)
             var heroGlb = GlbModelExtractor.LoadGlb(Path.Combine(snowFolder, "spruce_tree.glb"));
             if (heroGlb != null)
             {
@@ -1877,8 +2322,13 @@ namespace DriftGame.Editor
 
                 if (heroBark != null && heroFoliage != null)
                 {
+                    Mesh heroBarkLod1 = GlbModelExtractor.DecimateMeshByVertexClustering(heroBark, 28, "HeroSpruce_BarkLod1Mesh");
+                    Mesh heroFolLod1 = GlbModelExtractor.DecimateMeshByVertexClustering(heroFoliage, 36, "HeroSpruce_FoliageLod1Mesh");
+
                     CreateOrReplaceAsset(heroBark, $"{genSnowFolder}/HeroSpruce_BarkMesh.asset");
                     CreateOrReplaceAsset(heroFoliage, $"{genSnowFolder}/HeroSpruce_FoliageMesh.asset");
+                    CreateOrReplaceAsset(heroBarkLod1, $"{genSnowFolder}/HeroSpruce_BarkLod1Mesh.asset");
+                    CreateOrReplaceAsset(heroFolLod1, $"{genSnowFolder}/HeroSpruce_FoliageLod1Mesh.asset");
 
                     var barkMat = new Material(urpLit) { name = "HeroSpruce_Bark_Mat", enableInstancing = true };
                     if (barkAlb != null) barkMat.SetTexture("_BaseMap", barkAlb);
@@ -1896,85 +2346,120 @@ namespace DriftGame.Editor
 
                     assets.HeroSpruceBarkMesh = heroBark;
                     assets.HeroSpruceFoliageMesh = heroFoliage;
+                    assets.HeroSpruceBarkLod1Mesh = heroBarkLod1;
+                    assets.HeroSpruceFoliageLod1Mesh = heroFolLod1;
                     assets.HeroSpruceBarkMat = barkMat;
                     assets.HeroSpruceFoliageMat = branchMat;
                 }
             }
 
-            // 2. Varied Mid/Deep Forest Winter Trees (low_poly_winter_tree_pack.glb — 5 distinct shapes, shared 512px atlas!)
-            var winterPackGlb = GlbModelExtractor.LoadGlb(Path.Combine(snowFolder, "low_poly_winter_tree_pack.glb"));
-            if (winterPackGlb != null)
+            // 2. 4 Realistic 3D Dead Winter Firs (4_dead_firs_trees_pack_high-poly.glb — decimated cleanly from 30k to ~2.5k tris each!)
+            var deadFirsGlb = GlbModelExtractor.LoadGlb(Path.Combine(snowFolder, "4_dead_firs_trees_pack_high-poly.glb"));
+            if (deadFirsGlb != null)
             {
-                Texture2D wpAlb = GlbModelExtractor.ExtractTexture(winterPackGlb, 0, $"{genSnowFolder}/WinterPack_Branches_Albedo", 512, isNormalMap: false, alphaIsTransparency: true);
-                Texture2D wpNrm = GlbModelExtractor.ExtractTexture(winterPackGlb, 2, $"{genSnowFolder}/WinterPack_Branches_Normal", 512, isNormalMap: true);
-
-                var wpMat = new Material(foliageCutoutSss) { name = "WinterPack_Foliage_SSS", enableInstancing = true };
-                if (wpAlb != null) wpMat.SetTexture("_BaseMap", wpAlb);
-                if (wpNrm != null) wpMat.SetTexture("_BumpMap", wpNrm);
-                wpMat.SetFloat("_Cutoff", 0.30f);
-                wpMat.SetFloat("_SnowAmount", 0.84f);
-                wpMat.SetFloat("_SSSStrength", 1.25f);
-                CreateOrReplaceAsset(wpMat, $"{genSnowFolder}/WinterPack_Foliage_SSS.mat");
-
-                int[] variantNodes = { 4, 10, 12, 25, 33 };
-                float[] variantHeights = { 11.8f, 13.4f, 12.6f, 14.6f, 12.2f };
-                var extractedVariants = new List<Mesh>(variantNodes.Length);
-
-                for (int v = 0; v < variantNodes.Length; v++)
+                var firMats = new Material[3];
+                for (int ti = 0; ti < 3; ti++)
                 {
-                    int targetNode = variantNodes[v];
-                    Mesh vm = GlbModelExtractor.ExtractCombinedMesh(
-                        winterPackGlb,
-                        $"WinterTreeVariant_{v}",
-                        (nIdx, name, mat) => nIdx == targetNode,
-                        centerXZAndGroundY: true,
-                        targetHeightMeters: variantHeights[v]);
-                    if (vm != null)
-                    {
-                        CreateOrReplaceAsset(vm, $"{genSnowFolder}/WinterTreeVariant_{v}.asset");
-                        extractedVariants.Add(vm);
-                    }
+                    Texture2D barkTex = GlbModelExtractor.ExtractTexture(deadFirsGlb, ti, $"{genSnowFolder}/DeadFir_Bark_{ti}", 512, isNormalMap: false);
+                    var fm = new Material(urpLit) { name = $"DeadFir_Bark_{ti}_Mat", enableInstancing = true };
+                    if (barkTex != null) fm.SetTexture("_BaseMap", barkTex);
+                    fm.SetColor("_BaseColor", new Color(0.72f, 0.76f, 0.84f, 1f)); // Frosted winter bark tint
+                    fm.SetFloat("_Smoothness", 0.14f);
+                    CreateOrReplaceAsset(fm, $"{genSnowFolder}/DeadFir_Bark_{ti}_Mat.mat");
+                    firMats[ti] = fm;
                 }
 
-                if (extractedVariants.Count > 0)
+                int[] firNodes = { 2, 3, 4, 5 };
+                int[] firMatMap = { 0, 1, 1, 2 };
+                float[] firHeights = { 11.2f, 12.6f, 13.8f, 12.0f };
+                var optFirMeshes = new List<Mesh>(firNodes.Length);
+                var optFirMats = new List<Material>(firNodes.Length);
+
+                for (int f = 0; f < firNodes.Length; f++)
                 {
-                    assets.WinterPackTreeMeshes = extractedVariants.ToArray();
-                    assets.WinterPackFoliageMat = wpMat;
+                    int targetNode = firNodes[f];
+                    Mesh rawFir = GlbModelExtractor.ExtractCombinedMesh(
+                        deadFirsGlb,
+                        $"DeadFirRaw_{f}",
+                        (nIdx, name, mat) => nIdx == targetNode,
+                        centerXZAndGroundY: true,
+                        targetHeightMeters: firHeights[f]);
+                    if (rawFir != null)
+                    {
+                        Mesh decFir = GlbModelExtractor.DecimateMeshByVertexClustering(rawFir, 46, $"DeadFirVariant_{f}");
+                        Object.DestroyImmediate(rawFir);
+                        CreateOrReplaceAsset(decFir, $"{genSnowFolder}/DeadFirVariant_{f}.asset");
+                        optFirMeshes.Add(decFir);
+                        optFirMats.Add(firMats[firMatMap[f]]);
+                    }
+                }
+                if (optFirMeshes.Count > 0)
+                {
+                    assets.DeadFirMeshes = optFirMeshes.ToArray();
+                    assets.DeadFirMats = optFirMats.ToArray();
                 }
             }
 
-            // 3. Lightweight Roadside Snow Bushes & Bare Dead Winter Trees (snow_trees_pack_lowpoly.glb)
-            var lowSnowGlb = GlbModelExtractor.LoadGlb(Path.Combine(snowFolder, "snow_trees_pack_lowpoly.glb"));
-            if (lowSnowGlb != null)
+            // 3. Distant Background Skyline Winter Trees (low_poly_winter_tree_pack.glb — placed ONLY far away in background 36..58m!)
+            var winterPackGlb = GlbModelExtractor.LoadGlb(Path.Combine(snowFolder, "low_poly_winter_tree_pack.glb"));
+            if (winterPackGlb != null)
             {
-                Texture2D bushAlb = GlbModelExtractor.ExtractTexture(lowSnowGlb, 4, $"{genSnowFolder}/SnowBush_Albedo", 256, isNormalMap: false, alphaIsTransparency: true);
-                Mesh bushMesh = GlbModelExtractor.ExtractCombinedMesh(
-                    lowSnowGlb, "SnowBush_Mesh", (nIdx, name, mat) => nIdx == 12, centerXZAndGroundY: true, targetHeightMeters: 1.45f);
-                if (bushMesh != null && bushAlb != null)
+                Texture2D wpPlaneAlb = GlbModelExtractor.ExtractTexture(winterPackGlb, 9, $"{genSnowFolder}/WinterPack_Planes_Albedo", 512, isNormalMap: false, alphaIsTransparency: true);
+                Texture2D wpPlaneNrm = GlbModelExtractor.ExtractTexture(winterPackGlb, 11, $"{genSnowFolder}/WinterPack_Planes_Normal", 512, isNormalMap: true);
+                var wpPlaneMat = new Material(foliageCutoutSss) { name = "WinterPack_Planes_SSS", enableInstancing = true };
+                if (wpPlaneAlb != null) wpPlaneMat.SetTexture("_BaseMap", wpPlaneAlb);
+                if (wpPlaneNrm != null) wpPlaneMat.SetTexture("_BumpMap", wpPlaneNrm);
+                wpPlaneMat.SetFloat("_Cutoff", 0.30f);
+                wpPlaneMat.SetFloat("_SnowAmount", 0.78f);
+                wpPlaneMat.SetFloat("_SSSStrength", 1.15f);
+                CreateOrReplaceAsset(wpPlaneMat, $"{genSnowFolder}/WinterPack_Planes_SSS.mat");
+
+                int[] planeNodes = { 27, 29, 43, 51, 53 };
+                float[] planeHeights = { 15.5f, 14.5f, 13.0f, 13.8f, 14.2f };
+                var extractedPlanes = new List<Mesh>(planeNodes.Length);
+                for (int p = 0; p < planeNodes.Length; p++)
                 {
-                    CreateOrReplaceAsset(bushMesh, $"{genSnowFolder}/SnowBush_Mesh.asset");
-                    var bushMat = new Material(foliageCutoutSss) { name = "SnowBush_SSS", enableInstancing = true };
-                    bushMat.SetTexture("_BaseMap", bushAlb);
-                    bushMat.SetFloat("_Cutoff", 0.28f);
-                    bushMat.SetFloat("_SnowAmount", 0.90f);
-                    CreateOrReplaceAsset(bushMat, $"{genSnowFolder}/SnowBush_SSS.mat");
-                    assets.SnowBushMesh = bushMesh;
-                    assets.SnowBushMat = bushMat;
+                    int targetNode = planeNodes[p];
+                    Mesh pm = GlbModelExtractor.ExtractCombinedMesh(
+                        winterPackGlb,
+                        $"DistantWinterPlane_{p}",
+                        (nIdx, name, mat) => nIdx == targetNode,
+                        centerXZAndGroundY: true,
+                        targetHeightMeters: planeHeights[p]);
+                    if (pm != null)
+                    {
+                        CreateOrReplaceAsset(pm, $"{genSnowFolder}/DistantWinterPlane_{p}.asset");
+                        extractedPlanes.Add(pm);
+                    }
+                }
+                if (extractedPlanes.Count > 0)
+                {
+                    assets.DistantWinterPlaneMeshes = extractedPlanes.ToArray();
+                    assets.DistantWinterPlaneMat = wpPlaneMat;
                 }
 
-                Texture2D deadAlb = GlbModelExtractor.ExtractTexture(lowSnowGlb, 1, $"{genSnowFolder}/DeadWinterTree_Albedo", 512, isNormalMap: false, alphaIsTransparency: true);
-                Mesh deadMesh = GlbModelExtractor.ExtractCombinedMesh(
-                    lowSnowGlb, "DeadWinterTree_Mesh", (nIdx, name, mat) => nIdx == 6, centerXZAndGroundY: true, targetHeightMeters: 11.2f);
-                if (deadMesh != null && deadAlb != null)
+                // Single tall winter branch tree (node 33) also strictly for far-background skyline depth
+                Texture2D wpBranchAlb = GlbModelExtractor.ExtractTexture(winterPackGlb, 0, $"{genSnowFolder}/WinterPack_Branches_Albedo", 512, isNormalMap: false, alphaIsTransparency: true);
+                Texture2D wpBranchNrm = GlbModelExtractor.ExtractTexture(winterPackGlb, 2, $"{genSnowFolder}/WinterPack_Branches_Normal", 512, isNormalMap: true);
+                var wpBranchMat = new Material(foliageCutoutSss) { name = "WinterPack_Foliage_SSS", enableInstancing = true };
+                if (wpBranchAlb != null) wpBranchMat.SetTexture("_BaseMap", wpBranchAlb);
+                if (wpBranchNrm != null) wpBranchMat.SetTexture("_BumpMap", wpBranchNrm);
+                wpBranchMat.SetFloat("_Cutoff", 0.30f);
+                wpBranchMat.SetFloat("_SnowAmount", 0.80f);
+                wpBranchMat.SetFloat("_SSSStrength", 1.15f);
+                CreateOrReplaceAsset(wpBranchMat, $"{genSnowFolder}/WinterPack_Foliage_SSS.mat");
+
+                Mesh tallBranch = GlbModelExtractor.ExtractCombinedMesh(
+                    winterPackGlb,
+                    "DistantWinterBranch_0",
+                    (nIdx, name, mat) => nIdx == 33,
+                    centerXZAndGroundY: true,
+                    targetHeightMeters: 16.0f);
+                if (tallBranch != null)
                 {
-                    CreateOrReplaceAsset(deadMesh, $"{genSnowFolder}/DeadWinterTree_Mesh.asset");
-                    var deadMat = new Material(foliageCutoutSss) { name = "DeadWinterTree_SSS", enableInstancing = true };
-                    deadMat.SetTexture("_BaseMap", deadAlb);
-                    deadMat.SetFloat("_Cutoff", 0.30f);
-                    deadMat.SetFloat("_SnowAmount", 0.65f);
-                    CreateOrReplaceAsset(deadMat, $"{genSnowFolder}/DeadWinterTree_SSS.mat");
-                    assets.DeadWinterTreeMesh = deadMesh;
-                    assets.DeadWinterTreeMat = deadMat;
+                    CreateOrReplaceAsset(tallBranch, $"{genSnowFolder}/DistantWinterBranch_0.asset");
+                    assets.DistantWinterBranchMesh = tallBranch;
+                    assets.DistantWinterBranchMat = wpBranchMat;
                 }
             }
 
@@ -1989,14 +2474,22 @@ namespace DriftGame.Editor
                     Mesh optCarMesh = GlbModelExtractor.DecimateMeshByVertexClustering(rawCarMesh, 88, "AbandonedSnowCar_Optimized");
                     Object.DestroyImmediate(rawCarMesh);
 
-                    // Normalize horizontal car length to realistic 4.65 meters & ground Y = 0
+                    // Normalize horizontal car length to realistic 4.65m, align long axis along +Z (parallel to road!), & ground Y = 0
                     Bounds cb = optCarMesh.bounds;
+                    bool rotate90Y = cb.size.x > cb.size.z;
                     float horizLen = Mathf.Max(0.1f, Mathf.Max(cb.size.x, cb.size.z));
                     float carScale = 4.65f / horizLen;
                     Vector3[] cv = optCarMesh.vertices;
                     Vector3 cShift = new Vector3(-cb.center.x, -cb.min.y, -cb.center.z);
-                    for (int i = 0; i < cv.Length; i++) cv[i] = (cv[i] + cShift) * carScale;
+                    for (int i = 0; i < cv.Length; i++)
+                    {
+                        Vector3 p = (cv[i] + cShift) * carScale;
+                        if (rotate90Y) p = new Vector3(-p.z, p.y, p.x);
+                        cv[i] = p;
+                    }
                     optCarMesh.vertices = cv;
+                    optCarMesh.RecalculateNormals();
+                    optCarMesh.RecalculateTangents();
                     optCarMesh.RecalculateBounds();
 
                     CreateOrReplaceAsset(optCarMesh, $"{genSnowFolder}/AbandonedSnowCar_Optimized.asset");
@@ -2014,6 +2507,21 @@ namespace DriftGame.Editor
             }
         }
 
+        private static bool IsPositionClearOfTrack(IReadOnlyList<WinterForestTrack.TrackNode> nodes, int centerIdx, Vector3 pos, float minClearanceMeters)
+        {
+            int count = nodes.Count;
+            float minSqr = minClearanceMeters * minClearanceMeters;
+            for (int d = -32; d <= 32; d++)
+            {
+                int idx = (centerIdx + d + count) % count;
+                Vector3 delta = pos - nodes[idx].Position;
+                delta.y = 0f;
+                if (delta.sqrMagnitude < minSqr)
+                    return false;
+            }
+            return true;
+        }
+
         private static void PopulateRealisticWinterForestAndProps(WinterForestTrack track, Transform trackRoot, GeneratedAssets assets)
         {
             var forestParent = new GameObject("SnowyWinterForest");
@@ -2023,12 +2531,14 @@ namespace DriftGame.Editor
             int nodeCount = nodes.Count;
             uint rng = 0x9E3779B9u;
 
-            bool hasRealTrees = assets.WinterPackTreeMeshes != null && assets.WinterPackTreeMeshes.Length > 0;
             bool hasHeroSpruce = assets.HeroSpruceBarkMesh != null && assets.HeroSpruceFoliageMesh != null;
+            bool hasDeadFirs = assets.DeadFirMeshes != null && assets.DeadFirMeshes.Length > 0;
+            bool hasDistantTrees = (assets.DistantWinterPlaneMeshes != null && assets.DistantWinterPlaneMeshes.Length > 0)
+                                   || assets.DistantWinterBranchMesh != null;
 
-            if (!hasRealTrees)
+            if (!hasHeroSpruce && !hasDeadFirs && !hasDistantTrees)
             {
-                // Fallback procedural spruces if GLBs are absent
+                // Fallback procedural spruces if GLBs are absent (kept far back from the widened road!)
                 BuildSpruceTreeMeshes(out Mesh trunkMesh, out Mesh boughsMesh);
                 CreateOrReplaceAsset(trunkMesh, $"{GeneratedFolder}/SpruceTrunkMesh.asset");
                 CreateOrReplaceAsset(boughsMesh, $"{GeneratedFolder}/SpruceSnowBoughsMesh.asset");
@@ -2040,7 +2550,7 @@ namespace DriftGame.Editor
                     var n = nodes[i];
                     for (int side = -1; side <= 1; side += 2)
                     {
-                        float signedOff = side * 9.5f;
+                        float signedOff = side * 17.0f;
                         float h = track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance);
                         Matrix4x4 m = Matrix4x4.TRS(n.Position + n.Right * signedOff + Vector3.up * h, Quaternion.identity, Vector3.one);
                         tComb.Add(new CombineInstance { mesh = trunkMesh, transform = m });
@@ -2052,158 +2562,337 @@ namespace DriftGame.Editor
                 return;
             }
 
-            // A) Place ~72 Hero Foreground 3D Spruces (spruce_tree.glb) along immediate roadside curves with LOD distance culling
+            // =================================================================================================
+            // DENSE, ENCLOSING WINTER FOREST USING THE 4 REQUESTED MODELS + LOW-POLY HORIZON WALL:
+            //   Road half-width = 4.40m | Snowbank peak = 6.15m | Outer snowbank = 8.10m
+            //   1) spruce_tree.glb (PRIMARY! Denser & closer along road):
+            //        Tier 1: 11.6m .. 19.5m (~520 spruces, LOD0+LOD1, branches stay outside road!)
+            //        Tier 2: 19.5m .. 30.0m (~500 spruces, lightweight LOD1)
+            //   2) 4_dead_firs_trees_pack_high-poly.glb (4 variants): 13.0m .. 27.5m (~155 dead firs)
+            //   3) low_poly_winter_tree_pack.glb (dense distant background): 28.0m .. 54.0m (~1,150 tall trees)
+            //   4) Ultra-lightweight low-poly background evergreen wall: 30.0m .. 72.0m (~2,000 silhouettes — ZERO empty horizon!)
+            //   5) abandoned_snow_carraw.glb (6 cars parallel to road): 11.2m .. 12.1m (past outer snowbank!)
+            // =================================================================================================
+
+            // A) PRIMARY ROADSIDE & MID-FOREST SPRUCES (spruce_tree.glb — LOD0 up close + lightweight LOD1 in distance!)
             if (hasHeroSpruce)
             {
-                var heroBarkComb = new List<CombineInstance>(6);
-                var heroFolComb = new List<CombineInstance>(6);
-                int heroChunkIdx = 0;
-                int heroStride = Mathf.Max(10, nodeCount / 72);
+                var frontBarkLod0 = new List<CombineInstance>(6);
+                var frontFolLod0 = new List<CombineInstance>(6);
+                var frontBarkLod1 = new List<CombineInstance>(6);
+                var frontFolLod1 = new List<CombineInstance>(6);
+                int frontChunkIdx = 0;
 
-                for (int i = 4; i < nodeCount; i += heroStride)
+                var midBarkLod1 = new List<CombineInstance>(16);
+                var midFolLod1 = new List<CombineInstance>(16);
+                int midChunkIdx = 0;
+
+                Mesh barkLod1Mesh = assets.HeroSpruceBarkLod1Mesh != null ? assets.HeroSpruceBarkLod1Mesh : assets.HeroSpruceBarkMesh;
+                Mesh folLod1Mesh = assets.HeroSpruceFoliageLod1Mesh != null ? assets.HeroSpruceFoliageLod1Mesh : assets.HeroSpruceFoliageMesh;
+
+                // Tier 1 (Front Treeline): dense realistic spruces framing both sides of the road (11.6..19.5m, branches end ~8m+, well clear of road!)
+                for (int i = 0; i < nodeCount; i += 2)
                 {
                     var n = nodes[i];
-                    rng = rng * 1664525u + 1013904223u;
-                    int side = ((rng & 1u) == 0u) ? -1 : 1;
-                    float r01 = ((rng >> 8) & 1023u) / 1023f;
-                    float r02 = ((rng >> 18) & 1023u) / 1023f;
-
-                    float lateral = Mathf.Lerp(track.snowbankBreakthroughOffset + 0.5f, 9.8f, r01);
-                    float signedOff = side * lateral;
-                    float localH = track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance);
-                    Vector3 pos = n.Position + n.Right * signedOff + Vector3.up * (localH - 0.15f);
-                    float scale = Mathf.Lerp(0.88f, 1.24f, r02);
-                    Matrix4x4 trs = Matrix4x4.TRS(pos, Quaternion.Euler(0f, r01 * 360f, 0f), new Vector3(scale, scale * Mathf.Lerp(0.94f, 1.12f, r01), scale));
-
-                    heroBarkComb.Add(new CombineInstance { mesh = assets.HeroSpruceBarkMesh, transform = trs });
-                    heroFolComb.Add(new CombineInstance { mesh = assets.HeroSpruceFoliageMesh, transform = trs });
-
-                    var colGo = new GameObject("TreeTrunkCollider");
-                    colGo.transform.SetParent(forestParent.transform, false);
-                    colGo.transform.position = pos + Vector3.up * (2.6f * scale);
-                    var cap = colGo.AddComponent<CapsuleCollider>();
-                    cap.radius = 0.35f * scale;
-                    cap.height = 5.4f * scale;
-
-                    if (heroBarkComb.Count >= 6)
-                    {
-                        FlushHeroSpruceChunkWithLod(forestParent.transform, heroChunkIdx++, heroBarkComb, heroFolComb, assets.HeroSpruceBarkMat, assets.HeroSpruceFoliageMat);
-                    }
-                }
-                if (heroBarkComb.Count > 0)
-                {
-                    FlushHeroSpruceChunkWithLod(forestParent.transform, heroChunkIdx, heroBarkComb, heroFolComb, assets.HeroSpruceBarkMat, assets.HeroSpruceFoliageMat);
-                }
-            }
-
-            // B) Dense Varied Winter Forest (5 real tree variants sharing 1 512px atlas!) + Snowy Bushes + Dead Winter Trees
-            var winterComb = new List<CombineInstance>(55);
-            var bushComb = new List<CombineInstance>(60);
-            var deadComb = new List<CombineInstance>(28);
-            int wpChunk = 0, bushChunk = 0, deadChunk = 0;
-
-            for (int i = 0; i < nodeCount; i++)
-            {
-                var n = nodes[i];
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    // Roadside snowy bushes tucked right behind the snowbank crest
-                    if (assets.SnowBushMesh != null && (i % 3 == 0))
+                    for (int side = -1; side <= 1; side += 2)
                     {
                         rng = rng * 1664525u + 1013904223u;
-                        if ((rng & 1023u) > 380u)
-                        {
-                            float rb1 = ((rng >> 9) & 1023u) / 1023f;
-                            float rb2 = ((rng >> 19) & 1023u) / 1023f;
-                            float bushLat = side * Mathf.Lerp(track.snowbankPeakOffset + 0.45f, track.snowbankBreakthroughOffset + 1.8f, rb1);
-                            float bh = track.EvaluateCrossSectionHeight(i, bushLat, n.CumulativeDistance);
-                            Vector3 bPos = n.Position + n.Right * bushLat + Vector3.up * (bh - 0.12f);
-                            float bScale = Mathf.Lerp(0.85f, 1.45f, rb2);
-                            bushComb.Add(new CombineInstance
-                            {
-                                mesh = assets.SnowBushMesh,
-                                transform = Matrix4x4.TRS(bPos, Quaternion.Euler(0f, rb1 * 360f, 0f), Vector3.one * bScale)
-                            });
-                            if (bushComb.Count >= 55)
-                                FlushSingleMaterialChunk(forestParent.transform, "SnowBushChunk", bushChunk++, bushComb, assets.SnowBushMat, castShadows: false);
-                        }
-                    }
+                        if ((rng & 1023u) < 330u) continue; // ~68% density => ~530 crisp 3D spruces lining both sides!
 
-                    // 3 rows of varied winter trees enclosing the snowy forest road
-                    for (int row = 0; row < 3; row++)
-                    {
-                        rng = rng * 1664525u + 1013904223u;
-                        uint skip = row == 0 ? 250u : (row == 1 ? 330u : 450u);
-                        if ((rng & 1023u) < skip) continue;
+                        float r01 = ((rng >> 8) & 1023u) / 1023f;
+                        float r02 = ((rng >> 18) & 1023u) / 1023f;
 
-                        float r01 = ((rng >> 10) & 1023u) / 1023f;
-                        float r02 = ((rng >> 20) & 1023u) / 1023f;
-
-                        float lateral = row == 0
-                            ? Mathf.Lerp(track.snowbankBreakthroughOffset + 0.7f, 11.4f, r01)
-                            : (row == 1 ? Mathf.Lerp(11.8f, 20.2f, r01) : Mathf.Lerp(21.0f, 34.5f, r01));
-
+                        float lateral = Mathf.Lerp(11.6f, 19.5f, r01);
                         float signedOff = side * lateral;
                         float localH = Mathf.Abs(signedOff) <= track.totalMeshHalfWidth
                             ? track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance)
                             : -n.Position.y;
 
-                        Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 2.8f) + Vector3.up * (localH - 0.16f);
-                        float scale = Mathf.Lerp(0.88f, 1.38f, (r01 + r02) * 0.5f);
-                        Quaternion rot = Quaternion.Euler((r01 - 0.5f) * 3f, r02 * 360f, (r02 - 0.5f) * 3f);
-                        Matrix4x4 trs = Matrix4x4.TRS(pos, rot, new Vector3(scale, scale * Mathf.Lerp(0.94f, 1.18f, r02), scale));
+                        Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 3.2f) + Vector3.up * (localH - 0.16f);
+                        if (!IsPositionClearOfTrack(nodes, i, pos, 11.2f)) continue;
 
-                        // Occasional bare winter dead tree snag (~8%) for authentic forest variety
-                        if (assets.DeadWinterTreeMesh != null && ((rng >> 4) & 31u) == 0u)
-                        {
-                            deadComb.Add(new CombineInstance { mesh = assets.DeadWinterTreeMesh, transform = trs });
-                            if (deadComb.Count >= 24)
-                                FlushSingleMaterialChunk(forestParent.transform, "DeadTreeChunk", deadChunk++, deadComb, assets.DeadWinterTreeMat, castShadows: true);
-                        }
-                        else
-                        {
-                            // Use richer higher-detail tree variants close to road (row 0) and lighter variants deeper in forest (row 2)
-                            int variantCount = assets.WinterPackTreeMeshes.Length;
-                            int vIdx = row == 0
-                                ? (int)((rng >> 5) % (uint)variantCount)
-                                : ((rng >> 5) % 2u == 0u ? 0 : variantCount - 1);
-                            Mesh chosen = assets.WinterPackTreeMeshes[Mathf.Clamp(vIdx, 0, variantCount - 1)];
+                        float scale = Mathf.Lerp(0.84f, 1.22f, r02);
+                        Matrix4x4 trs = Matrix4x4.TRS(
+                            pos,
+                            Quaternion.Euler((r01 - 0.5f) * 2.5f, r01 * 360f, (r02 - 0.5f) * 2.5f),
+                            new Vector3(scale, scale * Mathf.Lerp(0.92f, 1.16f, r01), scale));
 
-                            winterComb.Add(new CombineInstance { mesh = chosen, transform = trs });
-                            if (winterComb.Count >= 48)
-                                FlushSingleMaterialChunk(forestParent.transform, "WinterForestChunk", wpChunk++, winterComb, assets.WinterPackFoliageMat, castShadows: true);
-                        }
+                        frontBarkLod0.Add(new CombineInstance { mesh = assets.HeroSpruceBarkMesh, transform = trs });
+                        frontFolLod0.Add(new CombineInstance { mesh = assets.HeroSpruceFoliageMesh, transform = trs });
+                        frontBarkLod1.Add(new CombineInstance { mesh = barkLod1Mesh, transform = trs });
+                        frontFolLod1.Add(new CombineInstance { mesh = folLod1Mesh, transform = trs });
 
-                        if (row == 0 && (i % 2 == 0) && lateral < 10.6f)
+                        if (lateral < 16.5f)
                         {
                             var colGo = new GameObject("TreeTrunkCollider");
                             colGo.transform.SetParent(forestParent.transform, false);
-                            colGo.transform.position = pos + Vector3.up * (2.5f * scale);
+                            colGo.transform.position = pos + Vector3.up * (2.6f * scale);
                             var cap = colGo.AddComponent<CapsuleCollider>();
-                            cap.radius = 0.34f * scale;
-                            cap.height = 5.2f * scale;
+                            cap.radius = 0.35f * scale;
+                            cap.height = 5.4f * scale;
                         }
+
+                        if (frontBarkLod0.Count >= 6)
+                        {
+                            FlushHeroSpruceChunkWith2Lods(
+                                forestParent.transform,
+                                frontChunkIdx++,
+                                frontBarkLod0,
+                                frontFolLod0,
+                                frontBarkLod1,
+                                frontFolLod1,
+                                assets.HeroSpruceBarkMat,
+                                assets.HeroSpruceFoliageMat);
+                        }
+                    }
+                }
+                if (frontBarkLod0.Count > 0)
+                {
+                    FlushHeroSpruceChunkWith2Lods(
+                        forestParent.transform,
+                        frontChunkIdx,
+                        frontBarkLod0,
+                        frontFolLod0,
+                        frontBarkLod1,
+                        frontFolLod1,
+                        assets.HeroSpruceBarkMat,
+                        assets.HeroSpruceFoliageMat);
+                }
+
+                // Tier 2 (Mid-Forest Spruces): 19.5m .. 30.5m using lightweight decimated LOD1 spruce mesh for lush forest density!
+                for (int i = 1; i < nodeCount; i += 2)
+                {
+                    var n = nodes[i];
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        rng = rng * 1664525u + 1013904223u;
+                        if ((rng & 1023u) < 350u) continue;
+
+                        float r01 = ((rng >> 9) & 1023u) / 1023f;
+                        float r02 = ((rng >> 19) & 1023u) / 1023f;
+
+                        float lateral = Mathf.Lerp(19.5f, 30.5f, r01);
+                        float signedOff = side * lateral;
+                        float localH = Mathf.Abs(signedOff) <= track.totalMeshHalfWidth
+                            ? track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance)
+                            : -n.Position.y;
+
+                        Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 4.2f) + Vector3.up * (localH - 0.16f);
+                        if (!IsPositionClearOfTrack(nodes, i, pos, 18.0f)) continue;
+
+                        float scale = Mathf.Lerp(0.95f, 1.38f, r02);
+                        Matrix4x4 trs = Matrix4x4.TRS(
+                            pos,
+                            Quaternion.Euler(0f, r02 * 360f, 0f),
+                            new Vector3(scale, scale * Mathf.Lerp(0.95f, 1.20f, r01), scale));
+
+                        midBarkLod1.Add(new CombineInstance { mesh = barkLod1Mesh, transform = trs });
+                        midFolLod1.Add(new CombineInstance { mesh = folLod1Mesh, transform = trs });
+
+                        if (midBarkLod1.Count >= 16)
+                        {
+                            FlushMidSpruceChunkWithLod(
+                                forestParent.transform,
+                                midChunkIdx++,
+                                midBarkLod1,
+                                midFolLod1,
+                                assets.HeroSpruceBarkMat,
+                                assets.HeroSpruceFoliageMat);
+                        }
+                    }
+                }
+                if (midBarkLod1.Count > 0)
+                {
+                    FlushMidSpruceChunkWithLod(
+                        forestParent.transform,
+                        midChunkIdx,
+                        midBarkLod1,
+                        midFolLod1,
+                        assets.HeroSpruceBarkMat,
+                        assets.HeroSpruceFoliageMat);
+                }
+            }
+
+            // B) 4 REALISTIC 3D DEAD WINTER FIRS (4_dead_firs_trees_pack_high-poly.glb) scattered among the spruces (13.0m .. 27.5m)
+            if (hasDeadFirs)
+            {
+                int firCount = assets.DeadFirMeshes.Length;
+                var firBuckets = new List<CombineInstance>[firCount];
+                var firChunkIdx = new int[firCount];
+                for (int f = 0; f < firCount; f++) firBuckets[f] = new List<CombineInstance>(10);
+
+                int firStride = Mathf.Max(5, nodeCount / 155);
+                for (int i = 3; i < nodeCount; i += firStride)
+                {
+                    var n = nodes[i];
+                    rng = rng * 1664525u + 1013904223u;
+                    int side = ((rng & 1u) == 0u) ? -1 : 1;
+                    float r01 = ((rng >> 9) & 1023u) / 1023f;
+                    float r02 = ((rng >> 19) & 1023u) / 1023f;
+
+                    float lateral = Mathf.Lerp(13.0f, 27.5f, r01);
+                    float signedOff = side * lateral;
+                    float localH = Mathf.Abs(signedOff) <= track.totalMeshHalfWidth
+                        ? track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance)
+                        : -n.Position.y;
+                    Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 3.0f) + Vector3.up * (localH - 0.16f);
+                    if (!IsPositionClearOfTrack(nodes, i, pos, 12.2f)) continue;
+
+                    float scale = Mathf.Lerp(0.86f, 1.24f, r02);
+                    int vIdx = (int)((rng >> 4) % (uint)firCount);
+                    Matrix4x4 trs = Matrix4x4.TRS(
+                        pos,
+                        Quaternion.Euler((r01 - 0.5f) * 4f, r02 * 360f, (r02 - 0.5f) * 4f),
+                        new Vector3(scale, scale * Mathf.Lerp(0.92f, 1.16f, r01), scale));
+
+                    firBuckets[vIdx].Add(new CombineInstance { mesh = assets.DeadFirMeshes[vIdx], transform = trs });
+                    if (firBuckets[vIdx].Count >= 8)
+                    {
+                        FlushSingleMaterialChunkWithLod(
+                            forestParent.transform,
+                            $"DeadFirV{vIdx}_Chunk",
+                            firChunkIdx[vIdx]++,
+                            firBuckets[vIdx],
+                            assets.DeadFirMats[vIdx],
+                            castShadows: true,
+                            cullScreenHeight: 0.03f);
+                    }
+                }
+                for (int f = 0; f < firCount; f++)
+                {
+                    if (firBuckets[f].Count > 0)
+                    {
+                        FlushSingleMaterialChunkWithLod(
+                            forestParent.transform,
+                            $"DeadFirV{f}_Chunk",
+                            firChunkIdx[f],
+                            firBuckets[f],
+                            assets.DeadFirMats[f],
+                            castShadows: true,
+                            cullScreenHeight: 0.03f);
                     }
                 }
             }
 
-            if (winterComb.Count > 0)
-                FlushSingleMaterialChunk(forestParent.transform, "WinterForestChunk", wpChunk, winterComb, assets.WinterPackFoliageMat, castShadows: true);
-            if (bushComb.Count > 0)
-                FlushSingleMaterialChunk(forestParent.transform, "SnowBushChunk", bushChunk, bushComb, assets.SnowBushMat, castShadows: false);
-            if (deadComb.Count > 0)
-                FlushSingleMaterialChunk(forestParent.transform, "DeadTreeChunk", deadChunk, deadComb, assets.DeadWinterTreeMat, castShadows: true);
+            // C) DENSE FAR-BACKGROUND SKYLINE TREES (low_poly_winter_tree_pack.glb — 28.0m .. 54.0m)
+            if (hasDistantTrees)
+            {
+                var distPlaneComb = new List<CombineInstance>(60);
+                var distBranchComb = new List<CombineInstance>(45);
+                int dpChunk = 0, dbChunk = 0;
 
-            // C) Place 6 Snow-Buried Abandoned Roadside Cars (abandoned_snow_carraw.glb) partially buried in snowbanks!
+                for (int i = 0; i < nodeCount; i++)
+                {
+                    var n = nodes[i];
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        rng = rng * 1664525u + 1013904223u;
+                        if ((rng & 1023u) < 280u) continue; // ~73% density => ~1,150 tall background winter trees!
+
+                        float r01 = ((rng >> 10) & 1023u) / 1023f;
+                        float r02 = ((rng >> 20) & 1023u) / 1023f;
+
+                        float lateral = Mathf.Lerp(28.0f, 54.0f, r01);
+                        float signedOff = side * lateral;
+                        float localH = Mathf.Abs(signedOff) <= track.totalMeshHalfWidth
+                            ? track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance)
+                            : -n.Position.y;
+
+                        Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 5.5f) + Vector3.up * (localH - 0.18f);
+                        if (!IsPositionClearOfTrack(nodes, i, pos, 26.0f)) continue;
+
+                        float scale = Mathf.Lerp(1.05f, 1.55f, (r01 + r02) * 0.5f);
+                        Quaternion rot = Quaternion.Euler(0f, r02 * 360f, 0f);
+                        Matrix4x4 trs = Matrix4x4.TRS(pos, rot, new Vector3(scale, scale * Mathf.Lerp(0.95f, 1.25f, r01), scale));
+
+                        bool useBranch = assets.DistantWinterBranchMesh != null && ((rng >> 5) % 4u == 0u);
+                        if (useBranch)
+                        {
+                            distBranchComb.Add(new CombineInstance { mesh = assets.DistantWinterBranchMesh, transform = trs });
+                            if (distBranchComb.Count >= 42)
+                                FlushSingleMaterialChunk(forestParent.transform, "DistantWinterBranch_Chunk", dbChunk++, distBranchComb, assets.DistantWinterBranchMat, castShadows: false);
+                        }
+                        else if (assets.DistantWinterPlaneMeshes != null && assets.DistantWinterPlaneMeshes.Length > 0)
+                        {
+                            int pIdx = (int)((rng >> 6) % (uint)assets.DistantWinterPlaneMeshes.Length);
+                            distPlaneComb.Add(new CombineInstance { mesh = assets.DistantWinterPlaneMeshes[pIdx], transform = trs });
+                            if (distPlaneComb.Count >= 56)
+                                FlushSingleMaterialChunk(forestParent.transform, "DistantWinterPlane_Chunk", dpChunk++, distPlaneComb, assets.DistantWinterPlaneMat, castShadows: false);
+                        }
+                    }
+                }
+
+                if (distPlaneComb.Count > 0)
+                    FlushSingleMaterialChunk(forestParent.transform, "DistantWinterPlane_Chunk", dpChunk, distPlaneComb, assets.DistantWinterPlaneMat, castShadows: false);
+                if (distBranchComb.Count > 0)
+                    FlushSingleMaterialChunk(forestParent.transform, "DistantWinterBranch_Chunk", dbChunk, distBranchComb, assets.DistantWinterBranchMat, castShadows: false);
+            }
+
+            // C2) ULTRA-LIGHTWEIGHT LOW-POLY EVERGREEN HORIZON FOREST WALL (30m .. 72m, ~2,000 low-poly pine silhouettes!)
+            //     Fills ALL distant horizon gaps so the winter forest looks deep, dense, and endless at virtually zero GPU cost!
+            {
+                BuildSpruceTreeMeshes(out Mesh bgTrunkMesh, out Mesh bgBoughMesh);
+                Object.DestroyImmediate(bgTrunkMesh);
+                CreateOrReplaceAsset(bgBoughMesh, $"{GeneratedFolder}/SnowModels/BgLowPolyConifer_Mesh.asset");
+
+                Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+                var bgForestMat = new Material(urpLit) { name = "BgLowPolyForestConifer_Mat", enableInstancing = true };
+                bgForestMat.SetColor("_BaseColor", new Color(0.11f, 0.16f, 0.18f, 1f)); // Deep dark snowy pine silhouette in night mist
+                bgForestMat.SetFloat("_Smoothness", 0.10f);
+                CreateOrReplaceAsset(bgForestMat, $"{GeneratedFolder}/SnowModels/BgLowPolyForestConifer_Mat.mat");
+
+                var bgWallComb = new List<CombineInstance>(140);
+                int bgChunk = 0;
+
+                for (int i = 0; i < nodeCount; i++)
+                {
+                    var n = nodes[i];
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        for (int tier = 0; tier < 2; tier++)
+                        {
+                            rng = rng * 1664525u + 1013904223u;
+                            if ((rng & 1023u) < 220u) continue; // ~78% density across 2 deep tiers!
+
+                            float r01 = ((rng >> 8) & 1023u) / 1023f;
+                            float r02 = ((rng >> 18) & 1023u) / 1023f;
+
+                            float lateral = tier == 0
+                                ? Mathf.Lerp(30.0f, 49.0f, r01)
+                                : Mathf.Lerp(49.0f, 72.0f, r01);
+
+                            float signedOff = side * lateral;
+                            float localH = Mathf.Abs(signedOff) <= track.totalMeshHalfWidth
+                                ? track.EvaluateCrossSectionHeight(i, signedOff, n.CumulativeDistance)
+                                : -n.Position.y;
+
+                            Vector3 pos = n.Position + n.Right * signedOff + n.Forward * ((r02 - 0.5f) * 6.5f) + Vector3.up * (localH - 0.25f);
+                            if (!IsPositionClearOfTrack(nodes, i, pos, 28.0f)) continue;
+
+                            float sXZ = Mathf.Lerp(1.05f, 1.75f, r02);
+                            float sY = Mathf.Lerp(1.15f, 1.95f, r01);
+                            Matrix4x4 trs = Matrix4x4.TRS(pos, Quaternion.Euler(0f, r01 * 360f, 0f), new Vector3(sXZ, sY, sXZ));
+                            bgWallComb.Add(new CombineInstance { mesh = bgBoughMesh, transform = trs });
+
+                            if (bgWallComb.Count >= 130)
+                                FlushSingleMaterialChunk(forestParent.transform, "BgForestWall_Chunk", bgChunk++, bgWallComb, bgForestMat, castShadows: false);
+                        }
+                    }
+                }
+
+                if (bgWallComb.Count > 0)
+                    FlushSingleMaterialChunk(forestParent.transform, "BgForestWall_Chunk", bgChunk, bgWallComb, bgForestMat, castShadows: false);
+            }
+
+            // D) Place 6 Snow-Buried Abandoned Roadside Cars (abandoned_snow_carraw.glb) WELL OFF the wider road behind the snowbanks!
             if (assets.AbandonedSnowCarMesh != null && assets.AbandonedSnowCarMat != null)
             {
                 var carsParent = new GameObject("AbandonedSnowCars");
                 carsParent.transform.SetParent(trackRoot, false);
 
-                // First car placed right at node 16 (~60m ahead of spawn!) on the right snowbank, plus 5 more around the forest loop
                 int[] carNodes =
                 {
-                    16,
+                    18,
                     nodeCount / 6,
                     (nodeCount * 2) / 6,
                     (nodeCount * 3) / 6,
@@ -2216,17 +2905,17 @@ namespace DriftGame.Editor
                     int idx = Mathf.Clamp(carNodes[c], 0, nodeCount - 1);
                     var n = nodes[idx];
                     int side = (c % 2 == 0) ? 1 : -1;
-                    // Stranded half-on / half-in the roadside snowbank shoulder
-                    float carLat = side * (track.roadHalfWidth + 1.25f);
+
+                    // Outer snowbank edge is now 8.10m -> place abandoned cars at 11.2m..12.1m from track center!
+                    float carLat = side * (track.snowbankBreakthroughOffset + 3.10f + (c % 2) * 0.85f);
                     float bankH = track.EvaluateCrossSectionHeight(idx, carLat, n.CumulativeDistance);
 
                     var parkedGo = new GameObject($"AbandonedSnowCar_{c}");
                     parkedGo.transform.SetParent(carsParent.transform, false);
-                    parkedGo.transform.position = n.Position + n.Right * carLat + Vector3.up * (bankH - 0.16f);
+                    parkedGo.transform.position = n.Position + n.Right * carLat + Vector3.up * (bankH - 0.12f);
 
-                    // Angled naturally as if slid into the snowdrift during a blizzard
-                    float yawSkew = side * ((c % 3 == 0) ? 16f : -12f) + ((c % 2 == 0) ? 0f : 180f);
-                    float rollTilt = -side * 5.5f;
+                    float yawSkew = side * ((c % 3 == 0) ? 14f : -10f) + ((c % 2 == 0) ? 0f : 180f);
+                    float rollTilt = -side * 4.5f;
                     parkedGo.transform.rotation = Quaternion.LookRotation(n.Forward, Vector3.up) * Quaternion.Euler(2f, yawSkew, rollTilt);
                     parkedGo.isStatic = true;
 
@@ -2240,7 +2929,6 @@ namespace DriftGame.Editor
                     bc.center = assets.AbandonedSnowCarMesh.bounds.center;
                     bc.size = assets.AbandonedSnowCarMesh.bounds.size * 0.90f;
 
-                    // Distance cull beyond ~115m in winter fog so only nearby parked car renders on Intel UHD
                     var lodGroup = parkedGo.AddComponent<LODGroup>();
                     lodGroup.SetLODs(new[] { new LOD(0.035f, new Renderer[] { mr }) });
                     lodGroup.RecalculateBounds();
@@ -2248,7 +2936,85 @@ namespace DriftGame.Editor
             }
         }
 
-        private static void FlushHeroSpruceChunkWithLod(
+        private static void FlushHeroSpruceChunkWith2Lods(
+            Transform parent,
+            int chunkIndex,
+            List<CombineInstance> barkLod0Comb,
+            List<CombineInstance> folLod0Comb,
+            List<CombineInstance> barkLod1Comb,
+            List<CombineInstance> folLod1Comb,
+            Material barkMat,
+            Material folMat)
+        {
+            var barkLod0 = new Mesh { name = $"HeroSpruceBark_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            barkLod0.CombineMeshes(barkLod0Comb.ToArray(), mergeSubMeshes: true, useMatrices: true);
+            barkLod0.RecalculateBounds();
+            CreateOrReplaceAsset(barkLod0, $"{GeneratedFolder}/SnowModels/HeroSpruceBark_Chunk_{chunkIndex}.asset");
+
+            var folLod0 = new Mesh { name = $"HeroSpruceFol_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            folLod0.CombineMeshes(folLod0Comb.ToArray(), mergeSubMeshes: true, useMatrices: true);
+            folLod0.RecalculateBounds();
+            CreateOrReplaceAsset(folLod0, $"{GeneratedFolder}/SnowModels/HeroSpruceFol_Chunk_{chunkIndex}.asset");
+
+            var barkLod1 = new Mesh { name = $"HeroSpruceBarkLod1_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            barkLod1.CombineMeshes(barkLod1Comb.ToArray(), mergeSubMeshes: true, useMatrices: true);
+            barkLod1.RecalculateBounds();
+            CreateOrReplaceAsset(barkLod1, $"{GeneratedFolder}/SnowModels/HeroSpruceBarkLod1_Chunk_{chunkIndex}.asset");
+
+            var folLod1 = new Mesh { name = $"HeroSpruceFolLod1_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            folLod1.CombineMeshes(folLod1Comb.ToArray(), mergeSubMeshes: true, useMatrices: true);
+            folLod1.RecalculateBounds();
+            CreateOrReplaceAsset(folLod1, $"{GeneratedFolder}/SnowModels/HeroSpruceFolLod1_Chunk_{chunkIndex}.asset");
+
+            var chunkGo = new GameObject($"HeroSpruceChunk_{chunkIndex}");
+            chunkGo.transform.SetParent(parent, false);
+            chunkGo.isStatic = true;
+
+            var b0Go = new GameObject("HeroBark_LOD0");
+            b0Go.transform.SetParent(chunkGo.transform, false);
+            b0Go.isStatic = true;
+            b0Go.AddComponent<MeshFilter>().sharedMesh = barkLod0;
+            var b0Mr = b0Go.AddComponent<MeshRenderer>();
+            b0Mr.sharedMaterial = barkMat;
+
+            var f0Go = new GameObject("HeroBranches_LOD0");
+            f0Go.transform.SetParent(chunkGo.transform, false);
+            f0Go.isStatic = true;
+            f0Go.AddComponent<MeshFilter>().sharedMesh = folLod0;
+            var f0Mr = f0Go.AddComponent<MeshRenderer>();
+            f0Mr.sharedMaterial = folMat;
+
+            var b1Go = new GameObject("HeroBark_LOD1");
+            b1Go.transform.SetParent(chunkGo.transform, false);
+            b1Go.isStatic = true;
+            b1Go.AddComponent<MeshFilter>().sharedMesh = barkLod1;
+            var b1Mr = b1Go.AddComponent<MeshRenderer>();
+            b1Mr.sharedMaterial = barkMat;
+            b1Mr.shadowCastingMode = ShadowCastingMode.Off;
+
+            var f1Go = new GameObject("HeroBranches_LOD1");
+            f1Go.transform.SetParent(chunkGo.transform, false);
+            f1Go.isStatic = true;
+            f1Go.AddComponent<MeshFilter>().sharedMesh = folLod1;
+            var f1Mr = f1Go.AddComponent<MeshRenderer>();
+            f1Mr.sharedMaterial = folMat;
+            f1Mr.shadowCastingMode = ShadowCastingMode.Off;
+
+            var lod = chunkGo.AddComponent<LODGroup>();
+            lod.SetLODs(new[]
+            {
+                new LOD(0.20f, new Renderer[] { b0Mr, f0Mr }),
+                new LOD(0.025f, new Renderer[] { b1Mr, f1Mr })
+            });
+            lod.RecalculateBounds();
+
+            barkLod0Comb.Clear();
+            folLod0Comb.Clear();
+            barkLod1Comb.Clear();
+            folLod1Comb.Clear();
+        }
+
+        private static void FlushMidSpruceChunkWithLod(
             Transform parent,
             int chunkIndex,
             List<CombineInstance> barkComb,
@@ -2256,40 +3022,71 @@ namespace DriftGame.Editor
             Material barkMat,
             Material folMat)
         {
-            var barkMesh = new Mesh { name = $"HeroSpruceBark_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            var barkMesh = new Mesh { name = $"MidSpruceBark_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
             barkMesh.CombineMeshes(barkComb.ToArray(), mergeSubMeshes: true, useMatrices: true);
             barkMesh.RecalculateBounds();
-            CreateOrReplaceAsset(barkMesh, $"{GeneratedFolder}/SnowModels/HeroSpruceBark_Chunk_{chunkIndex}.asset");
+            CreateOrReplaceAsset(barkMesh, $"{GeneratedFolder}/SnowModels/MidSpruceBark_Chunk_{chunkIndex}.asset");
 
-            var folMesh = new Mesh { name = $"HeroSpruceFol_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            var folMesh = new Mesh { name = $"MidSpruceFol_Chunk_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
             folMesh.CombineMeshes(folComb.ToArray(), mergeSubMeshes: true, useMatrices: true);
             folMesh.RecalculateBounds();
-            CreateOrReplaceAsset(folMesh, $"{GeneratedFolder}/SnowModels/HeroSpruceFol_Chunk_{chunkIndex}.asset");
+            CreateOrReplaceAsset(folMesh, $"{GeneratedFolder}/SnowModels/MidSpruceFol_Chunk_{chunkIndex}.asset");
 
-            var chunkGo = new GameObject($"HeroSpruceChunk_{chunkIndex}");
+            var chunkGo = new GameObject($"MidSpruceChunk_{chunkIndex}");
             chunkGo.transform.SetParent(parent, false);
             chunkGo.isStatic = true;
 
-            var bGo = new GameObject("HeroBark");
+            var bGo = new GameObject("MidBark");
             bGo.transform.SetParent(chunkGo.transform, false);
             bGo.isStatic = true;
             bGo.AddComponent<MeshFilter>().sharedMesh = barkMesh;
             var bMr = bGo.AddComponent<MeshRenderer>();
             bMr.sharedMaterial = barkMat;
+            bMr.shadowCastingMode = ShadowCastingMode.Off;
 
-            var fGo = new GameObject("HeroBranches_SSS");
+            var fGo = new GameObject("MidBranches_SSS");
             fGo.transform.SetParent(chunkGo.transform, false);
             fGo.isStatic = true;
             fGo.AddComponent<MeshFilter>().sharedMesh = folMesh;
             var fMr = fGo.AddComponent<MeshRenderer>();
             fMr.sharedMaterial = folMat;
+            fMr.shadowCastingMode = ShadowCastingMode.Off;
 
             var lod = chunkGo.AddComponent<LODGroup>();
-            lod.SetLODs(new[] { new LOD(0.06f, new Renderer[] { bMr, fMr }) });
+            lod.SetLODs(new[] { new LOD(0.022f, new Renderer[] { bMr, fMr }) });
             lod.RecalculateBounds();
 
             barkComb.Clear();
             folComb.Clear();
+        }
+
+        private static void FlushSingleMaterialChunkWithLod(
+            Transform parent,
+            string prefix,
+            int chunkIndex,
+            List<CombineInstance> combines,
+            Material mat,
+            bool castShadows,
+            float cullScreenHeight)
+        {
+            var mesh = new Mesh { name = $"{prefix}_{chunkIndex}", indexFormat = IndexFormat.UInt32 };
+            mesh.CombineMeshes(combines.ToArray(), mergeSubMeshes: true, useMatrices: true);
+            mesh.RecalculateBounds();
+            CreateOrReplaceAsset(mesh, $"{GeneratedFolder}/SnowModels/{prefix}_{chunkIndex}.asset");
+
+            var go = new GameObject($"{prefix}_{chunkIndex}");
+            go.transform.SetParent(parent, false);
+            go.isStatic = true;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+
+            var lod = go.AddComponent<LODGroup>();
+            lod.SetLODs(new[] { new LOD(cullScreenHeight, new Renderer[] { mr }) });
+            lod.RecalculateBounds();
+
+            combines.Clear();
         }
 
         private static void FlushSingleMaterialChunk(
