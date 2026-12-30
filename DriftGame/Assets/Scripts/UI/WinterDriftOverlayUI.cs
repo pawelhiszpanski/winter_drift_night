@@ -1,0 +1,224 @@
+using DriftGame.Rendering;
+using DriftGame.Vehicle;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace DriftGame.UI
+{
+    /// <summary>
+    /// Minimalist overlay keeping the cockpit view pure and uncluttered by default:
+    /// 1) RAVE34-style failure screen when the BMW breaks through a snowbank off-road or gets buried,
+    /// 2) Brief auto-fading controls hint on launch,
+    /// 3) Optional [F1] live inspector panel letting the user verify & toggle all 12 graphics effects.
+    /// </summary>
+    public sealed class WinterDriftOverlayUI : MonoBehaviour
+    {
+        public BmwSnowDriftController car;
+        public PlanarReflectionSystem planarSystem;
+        public Volume globalVolume;
+        public Material snowRoadMaterial;
+        public ParticleSystem snowfallParticles;
+        public GameObject[] volumetricBeamsRoot;
+        public Light moonDirectionalLight;
+
+        private bool showEffectsInspector;
+        private float startupHintTimer = 8.5f;
+        private float smoothedFps = 60f;
+
+        // Live toggle states for the 12 required graphics techniques
+        private bool fxSparkleNoise = true;
+        private bool fxBumpMapping = true;
+        private bool fxRoughnessMap = true;
+        private bool fxAmbientOcclusion = true;
+        private bool fxHdrSky = true;
+        private bool fxSoftShadows = true;
+        private bool fxPlanarReflections = true;
+        private bool fxSubsurfaceScattering = true;
+        private bool fxParticles = true;
+        private bool fxVolumetricLight = true;
+        private bool fxMotionBlur = true;
+        private bool fxColorGrading = true;
+
+        private Material cachedSkybox;
+        private GUIStyle failureBoxStyle;
+        private GUIStyle failureTitleStyle;
+        private GUIStyle failureSubStyle;
+        private GUIStyle hintStyle;
+        private GUIStyle panelStyle;
+
+        private void Start()
+        {
+            cachedSkybox = RenderSettings.skybox;
+        }
+
+        private void Update()
+        {
+            if (Time.unscaledDeltaTime > 0.0001f)
+                smoothedFps = Mathf.Lerp(smoothedFps, 1f / Time.unscaledDeltaTime, 0.08f);
+
+            if (startupHintTimer > 0f)
+                startupHintTimer -= Time.deltaTime;
+
+            var kb = Keyboard.current;
+            if (kb != null && kb.f1Key.wasPressedThisFrame)
+                showEffectsInspector = !showEffectsInspector;
+        }
+
+        private void EnsureStyles()
+        {
+            if (failureBoxStyle != null) return;
+
+            failureBoxStyle = new GUIStyle(GUI.skin.box)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                padding = new RectOffset(24, 24, 20, 20)
+            };
+
+            failureTitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 26,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter
+            };
+            failureTitleStyle.normal.textColor = new Color(0.96f, 0.34f, 0.28f);
+
+            failureSubStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 15,
+                alignment = TextAnchor.MiddleCenter
+            };
+            failureSubStyle.normal.textColor = new Color(0.88f, 0.92f, 0.98f);
+
+            hintStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 13,
+                alignment = TextAnchor.UpperCenter
+            };
+            hintStyle.normal.textColor = new Color(0.82f, 0.88f, 0.96f, 0.85f);
+
+            panelStyle = new GUIStyle(GUI.skin.box)
+            {
+                padding = new RectOffset(12, 12, 10, 10)
+            };
+        }
+
+        private void OnGUI()
+        {
+            EnsureStyles();
+
+            // Auto-fading startup controls hint
+            if (startupHintTimer > 0f && (car == null || !car.IsFailedOffTrack))
+            {
+                float alpha = Mathf.Clamp01(startupHintTimer / 2f);
+                Color prev = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.Label(
+                    new Rect(0f, 14f, Screen.width, 28f),
+                    "W/S/A/D — Jazda i Drift   |   Spacja — Ręczny   |   R — Powrót na drogę   |   C — Kamera   |   L — Światła   |   F1 — Panel 12 Efektów",
+                    hintStyle);
+                GUI.color = prev;
+            }
+
+            // RAVE34-style off-track / snowbank breakthrough failure banner
+            if (car != null && car.IsFailedOffTrack)
+            {
+                float w = 500f;
+                float h = 150f;
+                Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.42f, w, h);
+
+                Color prevBg = GUI.backgroundColor;
+                GUI.backgroundColor = new Color(0.04f, 0.06f, 0.10f, 0.92f);
+                GUI.Box(r, GUIContent.none, failureBoxStyle);
+                GUI.backgroundColor = prevBg;
+
+                GUI.Label(new Rect(r.x, r.y + 22f, r.width, 38f), "PORAŻKA — KONIEC JAZDY", failureTitleStyle);
+                GUI.Label(new Rect(r.x, r.y + 64f, r.width, 28f), car.FailureReason, failureSubStyle);
+                GUI.Label(new Rect(r.x, r.y + 100f, r.width, 28f), "Naciśnij [R] lub [Enter], aby wrócić na leśną drogę", failureSubStyle);
+            }
+
+            if (showEffectsInspector)
+            {
+                DrawEffectsInspector();
+            }
+        }
+
+        private void DrawEffectsInspector()
+        {
+            Rect rect = new Rect(16f, 16f, 330f, 415f);
+            Color prevBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.05f, 0.08f, 0.12f, 0.90f);
+            GUI.Box(rect, GUIContent.none, panelStyle);
+            GUI.backgroundColor = prevBg;
+
+            GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 10f, rect.width - 24f, rect.height - 20f));
+            GUILayout.Label($"<b>BMW M5 F10 Winter Drift — {smoothedFps:0} FPS</b>", new GUIStyle(GUI.skin.label) { richText = true });
+            GUILayout.Label("Podgląd 12 technik graficznych [F1 ukrywa]:");
+            GUILayout.Space(4f);
+
+            bool n1 = GUILayout.Toggle(fxSparkleNoise, "1. Szum proceduralny (trasa + kryształki)");
+            if (n1 != fxSparkleNoise) { fxSparkleNoise = n1; if (snowRoadMaterial != null) snowRoadMaterial.SetFloat("_SparkleStrength", n1 ? 0.55f : 0f); }
+
+            bool n2 = GUILayout.Toggle(fxBumpMapping, "2. Mapowanie wypukłości (Normal Map)");
+            if (n2 != fxBumpMapping) { fxBumpMapping = n2; if (snowRoadMaterial != null) snowRoadMaterial.SetFloat("_BumpScale", n2 ? 1.15f : 0f); }
+
+            bool n3 = GUILayout.Toggle(fxRoughnessMap, "3. Mapa chropowatości (lód vs puch)");
+            if (n3 != fxRoughnessMap) { fxRoughnessMap = n3; if (snowRoadMaterial != null) snowRoadMaterial.SetFloat("_Smoothness", n3 ? 1.0f : 0.15f); }
+
+            bool n4 = GUILayout.Toggle(fxAmbientOcclusion, "4. Okluzja otoczenia (AO + SSAO)");
+            if (n4 != fxAmbientOcclusion) { fxAmbientOcclusion = n4; if (snowRoadMaterial != null) snowRoadMaterial.SetFloat("_OcclusionStrength", n4 ? 0.85f : 0f); }
+
+            bool n5 = GUILayout.Toggle(fxHdrSky, "5. Niebo HDR (Panorama RGBAHalf + IBL)");
+            if (n5 != fxHdrSky) { fxHdrSky = n5; RenderSettings.skybox = n5 ? cachedSkybox : null; DynamicGI.UpdateEnvironment(); }
+
+            bool n6 = GUILayout.Toggle(fxSoftShadows, "6. Miękkie cienie (Soft Shadows)");
+            if (n6 != fxSoftShadows) { fxSoftShadows = n6; if (moonDirectionalLight != null) moonDirectionalLight.shadows = n6 ? LightShadows.Soft : LightShadows.None; }
+
+            bool n7 = GUILayout.Toggle(fxPlanarReflections, "7. Odbicia planarne (lusterka + koleiny)");
+            if (n7 != fxPlanarReflections) { fxPlanarReflections = n7; if (planarSystem != null) planarSystem.planarReflectionsEnabled = n7; }
+
+            bool n8 = GUILayout.Toggle(fxSubsurfaceScattering, "8. Rozpraszanie podpowierzchniowe (SSS)");
+            if (n8 != fxSubsurfaceScattering) { fxSubsurfaceScattering = n8; if (snowRoadMaterial != null) snowRoadMaterial.SetFloat("_SSSStrength", n8 ? 1.15f : 0f); }
+
+            bool n9 = GUILayout.Toggle(fxParticles, "9. Cząsteczki (opad śniegu + pył spod kół)");
+            if (n9 != fxParticles)
+            {
+                fxParticles = n9;
+                if (snowfallParticles != null)
+                {
+                    if (n9) snowfallParticles.Play(); else snowfallParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+            }
+
+            bool n10 = GUILayout.Toggle(fxVolumetricLight, "10. Światło wolumetryczne (reflektory + latarnie)");
+            if (n10 != fxVolumetricLight)
+            {
+                fxVolumetricLight = n10;
+                if (volumetricBeamsRoot != null)
+                {
+                    foreach (var go in volumetricBeamsRoot)
+                        if (go != null) go.SetActive(n10);
+                }
+            }
+
+            bool n11 = GUILayout.Toggle(fxMotionBlur, "11. Rozmycie ruchu (Motion Blur)");
+            if (n11 != fxMotionBlur && globalVolume != null && globalVolume.profile.TryGet(out MotionBlur mb))
+            {
+                fxMotionBlur = n11;
+                mb.active = n11;
+            }
+
+            bool n12 = GUILayout.Toggle(fxColorGrading, "12. Korekcja kolorów (ACES + Split Toning)");
+            if (n12 != fxColorGrading && globalVolume != null)
+            {
+                fxColorGrading = n12;
+                if (globalVolume.profile.TryGet(out Tonemapping tm)) tm.active = n12;
+                if (globalVolume.profile.TryGet(out SplitToning st)) st.active = n12;
+                if (globalVolume.profile.TryGet(out ColorAdjustments ca)) ca.active = n12;
+            }
+
+            GUILayout.EndArea();
+        }
+    }
+}
