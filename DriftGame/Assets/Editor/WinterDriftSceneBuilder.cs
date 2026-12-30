@@ -27,7 +27,7 @@ namespace DriftGame.Editor
         private const string BmwFbxPath = "Assets/Models/BMW_M5_F10/BMW_M5_F10.fbx";
         private const string BmwTexFolder = "Assets/Models/BMW_M5_F10/Textures";
         private const string OutputScenePath = "Assets/Scenes/WinterDriftNight.unity";
-        private const int SceneSchemaVersion = 6;
+        private const int SceneSchemaVersion = 7;
         private const string SceneVersionPrefKey = "DriftGame_BuiltSceneSchemaVersion";
 
         static WinterDriftSceneBuilder()
@@ -50,7 +50,7 @@ namespace DriftGame.Editor
                 return;
 
             EditorPrefs.SetInt(SceneVersionPrefKey, SceneSchemaVersion);
-            Debug.Log($"[BMW Winter Drift] Automatyczna przebudowa sceny do wersji v{SceneSchemaVersion} (szersza droga +20%, nowe drzewa daleko od toru, CarPlay, sztywne lusterka)...");
+            Debug.Log($"[BMW Winter Drift] Automatyczna przebudowa sceny do wersji v{SceneSchemaVersion} (kamera cofania, białe światła wsteczne, przyciemnione lampy tylne, brak rozmycia kierownicy, prawe lusterko)...");
             BuildCompleteWinterDriftScene();
         }
 
@@ -102,10 +102,13 @@ namespace DriftGame.Editor
                 planar.centerMirrorPlane = bmw.CenterMirrorAnchor;
                 planar.leftMirrorCamera = bmw.LeftMirrorCam;
                 planar.leftMirrorPlane = bmw.LeftMirrorAnchor;
+                planar.rightMirrorCamera = bmw.RightMirrorCam;
+                planar.rightMirrorPlane = bmw.RightMirrorAnchor;
                 planar.roadPlanarCamera = bmw.RoadPlanarCam;
                 planar.snowRoadMaterial = assets.SnowRoadMat;
                 planar.centerMirrorMaterial = assets.CenterMirrorMat;
                 planar.leftMirrorMaterial = assets.LeftMirrorMat;
+                planar.rightMirrorMaterial = assets.RightMirrorMat;
                 planar.roadPlanarIntensity = 0.42f;
 
                 var ui = systemsGo.AddComponent<WinterDriftOverlayUI>();
@@ -151,6 +154,7 @@ namespace DriftGame.Editor
             public Material VolumetricLampMat;
             public Material CenterMirrorMat;
             public Material LeftMirrorMat;
+            public Material RightMirrorMat;
             public Material SnowParticleMat;
             public Material NightHdrSkyboxMat;
             public Material PostWhiteMat;
@@ -197,6 +201,8 @@ namespace DriftGame.Editor
             public Transform CenterMirrorAnchor;
             public Camera LeftMirrorCam;
             public Transform LeftMirrorAnchor;
+            public Camera RightMirrorCam;
+            public Transform RightMirrorAnchor;
             public Camera RoadPlanarCam;
         }
 
@@ -421,6 +427,9 @@ namespace DriftGame.Editor
             var leftMirrorMat = new Material(mirrorShader) { name = "LeftMirror_Planar" };
             CreateOrReplaceAsset(leftMirrorMat, $"{GeneratedFolder}/LeftMirror_Planar.mat");
 
+            var rightMirrorMat = new Material(mirrorShader) { name = "RightMirror_Planar" };
+            CreateOrReplaceAsset(rightMirrorMat, $"{GeneratedFolder}/RightMirror_Planar.mat");
+
             // Snow Particle Material
             var snowPartMat = new Material(particleUnlit) { name = "SnowParticle_Mat" };
             snowPartMat.SetTexture("_BaseMap", snowSprite);
@@ -470,6 +479,7 @@ namespace DriftGame.Editor
                 VolumetricLampMat = volLampMat,
                 CenterMirrorMat = centerMirrorMat,
                 LeftMirrorMat = leftMirrorMat,
+                RightMirrorMat = rightMirrorMat,
                 SnowParticleMat = snowPartMat,
                 NightHdrSkyboxMat = skyMat,
                 PostWhiteMat = postWhite,
@@ -948,18 +958,22 @@ namespace DriftGame.Editor
 
             bmwInstance.transform.position += new Vector3(-fullCarBounds.center.x, -lowestWheelY, -fullCarBounds.center.z);
 
-            // 3. Upgrade all BMW M5 F10 materials to crisp URP PBR + glowing night gauges + dynamic crimson brake & 3rd stop lights + planar mirrors
+            // 3. Upgrade all BMW M5 F10 materials to crisp URP PBR + glowing night gauges + dynamic crimson brake/reverse lights + all 3 planar mirrors
             Renderer centerMirrorRenderer = null;
             Renderer leftMirrorRenderer = null;
+            Renderer rightMirrorRenderer = null;
             UpgradeBmwMaterialsToUrp(
                 bmwInstance,
                 assets,
                 out centerMirrorRenderer,
                 out leftMirrorRenderer,
+                out rightMirrorRenderer,
                 out Material taillightRunningBrakeMat,
-                out Material thirdBrakeLightMat);
+                out Material thirdBrakeLightMat,
+                out Material reverseLightActiveMat);
             driftCtrl.taillightEmissiveMat = taillightRunningBrakeMat;
             driftCtrl.thirdBrakeLightMat = thirdBrakeLightMat;
+            driftCtrl.reverseLightMat = reverseLightActiveMat;
 
             // 4. Rig the 4 Wheels with proper centered SteerPivot & SpinPivot + Raycast Suspension Mounts
             RigFourWheels(carRoot.transform, visualRoot.transform, bmwInstance.transform, driftCtrl);
@@ -1041,7 +1055,7 @@ namespace DriftGame.Editor
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
 
-            // 10. Planar Reflection Cameras (Center Mirror, Left Mirror, Road Ice Planar)
+            // 10. Planar Reflection Cameras (Center Mirror, Left Mirror, Right Mirror, Road Ice Planar)
             Transform centerMirrorAnchor = CreateMirrorAnchorAndCamera(
                 carRoot.transform, centerMirrorRenderer, new Vector3(0f, 1.22f, 0.24f), new Vector3(-0.08f, 0.02f, -1f),
                 "CenterMirror", out Camera centerMirrorCam);
@@ -1049,6 +1063,11 @@ namespace DriftGame.Editor
             Transform leftMirrorAnchor = CreateMirrorAnchorAndCamera(
                 carRoot.transform, leftMirrorRenderer, new Vector3(-0.95f, 1.02f, 0.44f), new Vector3(0.22f, 0.02f, -1f),
                 "LeftMirror", out Camera leftMirrorCam);
+
+            // Calibrated for left-hand-drive driver eye (-0.40, 1.14, -0.08) so reflection looks cleanly back along right flank & road!
+            Transform rightMirrorAnchor = CreateMirrorAnchorAndCamera(
+                carRoot.transform, rightMirrorRenderer, new Vector3(0.95f, 1.02f, 0.44f), new Vector3(-0.57f, 0.035f, -1f),
+                "RightMirror", out Camera rightMirrorCam);
 
             var roadPlanarCamGo = new GameObject("RoadIce_PlanarReflectionCamera");
             var roadPlanarCam = roadPlanarCamGo.AddComponent<Camera>();
@@ -1074,6 +1093,8 @@ namespace DriftGame.Editor
                 CenterMirrorAnchor = centerMirrorAnchor,
                 LeftMirrorCam = leftMirrorCam,
                 LeftMirrorAnchor = leftMirrorAnchor,
+                RightMirrorCam = rightMirrorCam,
+                RightMirrorAnchor = rightMirrorAnchor,
                 RoadPlanarCam = roadPlanarCam
             };
         }
@@ -1083,11 +1104,14 @@ namespace DriftGame.Editor
             GeneratedAssets assets,
             out Renderer centerMirrorRenderer,
             out Renderer leftMirrorRenderer,
+            out Renderer rightMirrorRenderer,
             out Material taillightRunningBrakeMat,
-            out Material thirdBrakeLightMat)
+            out Material thirdBrakeLightMat,
+            out Material reverseLightActiveMat)
         {
             centerMirrorRenderer = null;
             leftMirrorRenderer = null;
+            rightMirrorRenderer = null;
 
             Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
             Texture2D interiorTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0.png");
@@ -1100,25 +1124,32 @@ namespace DriftGame.Editor
             Texture2D frameTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/bumper_frame.png");
 
             // Dedicated dynamic BMW rear lighting materials:
-            // 1) Main taillights (restrained deep ruby-red night glow when idle, flares bright crimson when pressing 'S')
+            // 1) Main taillights (dimmed moody ruby red when cruising/idle, flares to rich crimson on 'S' brake)
             taillightRunningBrakeMat = new Material(urpLit) { name = "BMW_taillight_running_brake" };
             if (lightsTex != null) taillightRunningBrakeMat.SetTexture("_BaseMap", lightsTex);
-            taillightRunningBrakeMat.SetColor("_BaseColor", new Color(0.32f, 0.008f, 0.005f, 1f));
-            EnableUrpEmission(taillightRunningBrakeMat, new Color(0.55f, 0.004f, 0.002f, 1f));
+            taillightRunningBrakeMat.SetColor("_BaseColor", new Color(0.16f, 0.004f, 0.003f, 1f));
+            EnableUrpEmission(taillightRunningBrakeMat, new Color(0.14f, 0.0f, 0.0015f, 1f));
             taillightRunningBrakeMat.SetFloat("_Smoothness", 0.92f);
             CreateOrReplaceAsset(taillightRunningBrakeMat, $"{CarMaterialsFolder}/BMW_taillight_running_brake.mat");
 
-            // 2) Long horizontal 3rd center stop LED bar at the top of the rear window (no dark EmissionMap so it glows identically to brake lights on 'S'!)
+            // 2) Long horizontal 3rd center stop LED bar at the top of the rear window (OFF when driving, rich crimson on 'S')
             thirdBrakeLightMat = new Material(urpLit) { name = "BMW_third_brake_light" };
             thirdBrakeLightMat.SetColor("_BaseColor", new Color(0.14f, 0.004f, 0.004f, 1f));
             EnableUrpEmission(thirdBrakeLightMat, new Color(0.002f, 0f, 0f, 1f)); // Non-zero epsilon keeps BakedEmissive valid on save while visually OFF
             thirdBrakeLightMat.SetFloat("_Smoothness", 0.90f);
             CreateOrReplaceAsset(thirdBrakeLightMat, $"{CarMaterialsFolder}/BMW_third_brake_light.mat");
 
-            // 3) Passive dark ruby reflectors in the lower rear bumper (NOT emissive bulbs!)
+            // 3) Dedicated cool-white LED reverse lights inside the BMW trunk taillights (OFF normally, crisp white in R)
+            reverseLightActiveMat = new Material(urpLit) { name = "BMW_reverse_light_active" };
+            reverseLightActiveMat.SetColor("_BaseColor", new Color(0.55f, 0.58f, 0.62f, 1f));
+            EnableUrpEmission(reverseLightActiveMat, new Color(0.001f, 0.001f, 0.001f, 1f)); // Epsilon keeps BakedEmissive valid while visually OFF
+            reverseLightActiveMat.SetFloat("_Smoothness", 0.90f);
+            CreateOrReplaceAsset(reverseLightActiveMat, $"{CarMaterialsFolder}/BMW_reverse_light_active.mat");
+
+            // 4) Passive dark ruby reflectors in the lower rear bumper (NOT emissive bulbs!)
             var bumperReflectorMat = new Material(urpLit) { name = "BMW_bumper_reflector_red" };
             if (lightsTex != null) bumperReflectorMat.SetTexture("_BaseMap", lightsTex);
-            bumperReflectorMat.SetColor("_BaseColor", new Color(0.30f, 0.010f, 0.008f, 1f));
+            bumperReflectorMat.SetColor("_BaseColor", new Color(0.24f, 0.008f, 0.006f, 1f));
             bumperReflectorMat.SetFloat("_Smoothness", 0.90f);
             CreateOrReplaceAsset(bumperReflectorMat, $"{CarMaterialsFolder}/BMW_bumper_reflector_red.mat");
 
@@ -1127,8 +1158,15 @@ namespace DriftGame.Editor
             foreach (var r in bmwInstance.GetComponentsInChildren<Renderer>(true))
             {
                 string objName = r.gameObject.name.ToLowerInvariant();
-                // Per-object motion vectors ensure the cockpit has ZERO motion blur relative to the cockpit camera!
-                r.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
+                // Per-object motion vectors on cockpit/body; ForceNoMotion on spinning steering wheel & needles so
+                // URP Motion Blur NEVER smears bright snow/gauge dots across the steering wheel rim!
+                bool isFastCockpitSpinner = objName.Contains("steering_wheel")
+                    || objName.Contains("gauge_needle")
+                    || objName.Contains("speed_min_plastic")
+                    || objName.Contains("tach_min_plastic");
+                r.motionVectorGenerationMode = isFastCockpitSpinner
+                    ? MotionVectorGenerationMode.ForceNoMotion
+                    : MotionVectorGenerationMode.Object;
 
                 // Hide the reflective plastic cover directly over the gauge dials so zero glare ever obscures the numbers!
                 if (objName.Contains("cockpit_interior_glass"))
@@ -1142,7 +1180,7 @@ namespace DriftGame.Editor
                 if (isSmallInteriorPart)
                     r.shadowCastingMode = ShadowCastingMode.Off;
 
-                // Dedicated planar mirror surfaces
+                // Dedicated planar mirror surfaces (Center, Left, Right)
                 if (objName.Contains("mirrormiddle"))
                 {
                     centerMirrorRenderer = r;
@@ -1157,8 +1195,20 @@ namespace DriftGame.Editor
                     r.sharedMaterial = assets.LeftMirrorMat;
                     continue;
                 }
+                if (objName.Contains("mirrorright"))
+                {
+                    rightMirrorRenderer = r;
+                    ConfigureMirrorObjectSpaceProjection(r, assets.RightMirrorMat);
+                    r.sharedMaterial = assets.RightMirrorMat;
+                    continue;
+                }
 
-                // Dedicated BMW rear brake/tail lighting assignments:
+                // Dedicated BMW rear brake/tail/reverse lighting assignments:
+                if (objName.Contains("reverse_light"))
+                {
+                    r.sharedMaterial = reverseLightActiveMat;
+                    continue;
+                }
                 if (objName.Contains("body_tail_light_lod0"))
                 {
                     r.sharedMaterial = thirdBrakeLightMat;
@@ -1275,8 +1325,8 @@ namespace DriftGame.Editor
             if (key.Contains("tail_light") || key.Contains("detail_glass_red"))
             {
                 if (lightsTex != null) mat.SetTexture("_BaseMap", lightsTex);
-                mat.SetColor("_BaseColor", new Color(0.32f, 0.008f, 0.005f, 1f));
-                EnableUrpEmission(mat, new Color(0.55f, 0.004f, 0.002f, 1f));
+                mat.SetColor("_BaseColor", new Color(0.16f, 0.004f, 0.003f, 1f));
+                EnableUrpEmission(mat, new Color(0.14f, 0.0f, 0.0015f, 1f));
                 mat.SetFloat("_Smoothness", 0.92f);
                 return mat;
             }
@@ -1336,7 +1386,7 @@ namespace DriftGame.Editor
                 return mat;
             }
 
-            if (key.Contains("chrome") || key.Contains("metal") || key.Contains("mirrorright") || key.Contains("rotor"))
+            if (key.Contains("chrome") || key.Contains("metal") || key.Contains("rotor"))
             {
                 mat.SetColor("_BaseColor", new Color(0.82f, 0.84f, 0.88f, 1f));
                 mat.SetFloat("_Metallic", 0.90f);
@@ -1961,7 +2011,7 @@ namespace DriftGame.Editor
                 var spot = blGo.AddComponent<Light>();
                 spot.type = LightType.Spot;
                 spot.color = new Color(1.0f, 0.018f, 0.006f); // Deep pure BMW crimson red (no orange shift!)
-                spot.intensity = 0.35f;
+                spot.intensity = 0.10f;
                 spot.range = 5.4f;
                 spot.spotAngle = 112f;
                 spot.innerSpotAngle = 55f;
@@ -1970,6 +2020,27 @@ namespace DriftGame.Editor
                 brakeLights[i] = spot;
             }
             driftCtrl.brakeLights = brakeLights;
+
+            // Rear cool-white LED reverse backup lights — strictly backward-pointing Spot lights illuminating snow behind the BMW in R!
+            var reverseLights = new Light[2];
+            for (int i = 0; i < 2; i++)
+            {
+                var rlGo = new GameObject($"ReverseLight_{(i == 0 ? "L" : "R")}");
+                rlGo.transform.SetParent(carRoot, false);
+                rlGo.transform.localPosition = new Vector3(sideSigns[i] * 0.40f, 0.73f, -2.44f);
+                rlGo.transform.localRotation = Quaternion.Euler(16f, 180f, 0f);
+                var spot = rlGo.AddComponent<Light>();
+                spot.type = LightType.Spot;
+                spot.color = new Color(0.92f, 0.96f, 1.0f);
+                spot.intensity = 0f;
+                spot.range = 11f;
+                spot.spotAngle = 105f;
+                spot.innerSpotAngle = 52f;
+                spot.shadows = LightShadows.None;
+                rlGo.AddComponent<UniversalAdditionalLightData>();
+                reverseLights[i] = spot;
+            }
+            driftCtrl.reverseLights = reverseLights;
 
             // Rear tire snow powder spray particle emitters [Requirement #9]
             driftCtrl.leftRearSnowSpray = CreateTireSnowSprayEmitter(carRoot, new Vector3(-0.82f, 0.14f, -1.62f), "RearLeft_SnowSpray", assets.SnowParticleMat);

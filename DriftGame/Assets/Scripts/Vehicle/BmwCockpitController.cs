@@ -56,11 +56,18 @@ namespace DriftGame.Vehicle
         private float smoothedAccelLong;
         private Vector3 seatUserAdjust;
         private Vector3 chaseSmoothVel;
+        private Vector3 chaseLookDir = Vector3.forward;
+        private bool chaseLookInitialized;
         private bool headlightsEnabled = true;
+
+        private Rigidbody carRb;
+        private Renderer[] noMotionCockpitRenderers;
+        private int lastAppliedCameraMode = -1;
 
         private void Start()
         {
             if (car == null) car = GetComponent<BmwSnowDriftController>();
+            carRb = car != null ? car.GetComponent<Rigidbody>() : GetComponent<Rigidbody>();
             if (mainCamera == null) mainCamera = Camera.main;
 
             if (steeringWheelPivot != null) steeringBaseLocalRot = steeringWheelPivot.localRotation;
@@ -73,14 +80,47 @@ namespace DriftGame.Vehicle
                 displayedRpm = car.CurrentRpm;
             }
 
+            CollectNoMotionCockpitRenderers();
             EnsureCockpitGaugeEmission();
+            ApplyMotionVectorModesForCamera(force: true);
+        }
+
+        private void CollectNoMotionCockpitRenderers()
+        {
+            var list = new System.Collections.Generic.List<Renderer>(16);
+            void AddHierarchy(Transform root)
+            {
+                if (root == null) return;
+                foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!list.Contains(r)) list.Add(r);
+                }
+            }
+
+            AddHierarchy(steeringWheelPivot);
+            AddHierarchy(speedNeedlePivot);
+            AddHierarchy(tachNeedlePivot);
+
+            // Fallback name match in case scene wasn't rebuilt yet
+            foreach (var r in GetComponentsInChildren<Renderer>(true))
+            {
+                string n = r.gameObject.name.ToLowerInvariant();
+                if ((n.Contains("steering_wheel") || n.Contains("gauge_needle") || n.Contains("speed_min_plastic") || n.Contains("tach_min_plastic"))
+                    && !list.Contains(r))
+                {
+                    list.Add(r);
+                }
+            }
+
+            noMotionCockpitRenderers = list.ToArray();
         }
 
         private void EnsureCockpitGaugeEmission()
         {
             // Runtime safeguard:
-            // 1) Guarantee URP _EMISSION stays enabled on backlit BMW dials, needles, and CarPlay monitor,
-            // 2) Keep Object Motion Vectors active on ALL cockpit/mirror/screen renderers so mirrors & gauges NEVER motion-blur!
+            // 1) Guarantee URP _EMISSION stays enabled on backlit BMW dials, needles, CarPlay, and rear lights,
+            // 2) Enable the URP "MotionVectors" pass on opaque car materials so ForceNoMotion/Object modes
+            //    always overwrite camera motion vectors (ZERO smear on steering wheel, mirrors, and gauges!).
             foreach (var r in GetComponentsInChildren<Renderer>(true))
             {
                 r.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
@@ -89,8 +129,16 @@ namespace DriftGame.Vehicle
                 {
                     Material m = mats[i];
                     if (m == null) continue;
+
+                    bool isTransparent = m.HasProperty("_Surface") && m.GetFloat("_Surface") > 0.5f;
+                    if (!isTransparent)
+                    {
+                        m.SetShaderPassEnabled("MotionVectors", true);
+                    }
+
                     string n = m.name.ToLowerInvariant();
-                    if (n.Contains("gauge_emissive") || n.Contains("gauge_needle") || n.Contains("carplay"))
+                    if (n.Contains("gauge_emissive") || n.Contains("gauge_needle") || n.Contains("carplay")
+                        || n.Contains("taillight_running_brake") || n.Contains("third_brake_light") || n.Contains("reverse_light_active"))
                     {
                         m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
                         m.EnableKeyword("_EMISSION");
@@ -101,6 +149,27 @@ namespace DriftGame.Vehicle
                         m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
                     }
                 }
+            }
+        }
+
+        private void ApplyMotionVectorModesForCamera(bool force = false)
+        {
+            if (!force && lastAppliedCameraMode == cameraMode) return;
+            lastAppliedCameraMode = cameraMode;
+
+            if (noMotionCockpitRenderers == null) return;
+
+            // In Cockpit view, rapid steering wheel rotation right in front of bright gauges & snow produces
+            // huge object motion vectors that URP Motion Blur smears as stippled dots across the wheel rim.
+            // ForceNoMotion writes exact (0,0) motion vectors so the spinning wheel & needles stay razor sharp!
+            var mode = (cameraMode == 0)
+                ? MotionVectorGenerationMode.ForceNoMotion
+                : MotionVectorGenerationMode.Object;
+
+            for (int i = 0; i < noMotionCockpitRenderers.Length; i++)
+            {
+                if (noMotionCockpitRenderers[i] != null)
+                    noMotionCockpitRenderers[i].motionVectorGenerationMode = mode;
             }
         }
 
@@ -122,6 +191,12 @@ namespace DriftGame.Vehicle
             if (kb.cKey.wasPressedThisFrame)
             {
                 cameraMode = (cameraMode + 1) % 3;
+                if (cameraMode == 2)
+                {
+                    chaseLookInitialized = false;
+                    chaseSmoothVel = Vector3.zero;
+                }
+                ApplyMotionVectorModesForCamera();
             }
 
             if (kb.lKey.wasPressedThisFrame)
@@ -223,18 +298,47 @@ namespace DriftGame.Vehicle
             }
             else
             {
-                // Smooth drift chase camera
-                Vector3 velDir = car.GetComponent<Rigidbody>().linearVelocity;
-                Vector3 lookFwd = velDir.sqrMagnitude > 9f
-                    ? Vector3.Slerp(transform.forward, velDir.normalized, 0.42f).normalized
-                    : transform.forward;
+                // Smooth drift chase camera — strictly horizontal XZ look direction so reversing NEVER flips overhead!
+                Vector3 carFwdFlat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+                if (carFwdFlat.sqrMagnitude < 0.0001f) carFwdFlat = Vector3.forward;
+                carFwdFlat.Normalize();
 
-                Vector3 desiredPos = transform.position - lookFwd * 5.6f + Vector3.up * 2.05f;
+                Vector3 targetLookFwd = carFwdFlat;
+                if (carRb != null)
+                {
+                    Vector3 velFlat = Vector3.ProjectOnPlane(carRb.linearVelocity, Vector3.up);
+                    // Only lean chase camera into drift velocity when moving FORWARD (never antipodal when reversing!)
+                    if (car.ForwardSpeedMs > 3.0f && velFlat.sqrMagnitude > 9f)
+                    {
+                        Vector3 velDirFlat = velFlat.normalized;
+                        if (Vector3.Dot(carFwdFlat, velDirFlat) > 0.25f)
+                        {
+                            targetLookFwd = Vector3.Slerp(carFwdFlat, velDirFlat, 0.42f).normalized;
+                        }
+                    }
+                }
+
+                if (!chaseLookInitialized)
+                {
+                    chaseLookDir = targetLookFwd;
+                    chaseLookInitialized = true;
+                }
+                else
+                {
+                    chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-8.5f * dt)).normalized;
+                }
+
+                Vector3 desiredPos = transform.position - chaseLookDir * 5.6f + Vector3.up * 2.05f;
                 mainCamera.transform.position = Vector3.SmoothDamp(mainCamera.transform.position, desiredPos, ref chaseSmoothVel, 0.085f);
-                mainCamera.transform.rotation = Quaternion.Slerp(
-                    mainCamera.transform.rotation,
-                    Quaternion.LookRotation((transform.position + Vector3.up * 0.9f) - mainCamera.transform.position, Vector3.up),
-                    1f - Mathf.Exp(-12f * dt));
+                Vector3 lookTarget = transform.position + Vector3.up * 0.9f;
+                Vector3 toCar = lookTarget - mainCamera.transform.position;
+                if (toCar.sqrMagnitude > 0.001f)
+                {
+                    mainCamera.transform.rotation = Quaternion.Slerp(
+                        mainCamera.transform.rotation,
+                        Quaternion.LookRotation(toCar, Vector3.up),
+                        1f - Mathf.Exp(-12f * dt));
+                }
                 mainCamera.fieldOfView = 65f;
             }
         }

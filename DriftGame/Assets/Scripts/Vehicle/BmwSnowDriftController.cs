@@ -51,6 +51,7 @@ namespace DriftGame.Vehicle
         [Header("Engine & 6-Speed M-DCT Drivetrain")]
         public float peakEngineForce = 18200f;
         public float reverseForce = 9500f;
+        public float maxReverseSpeedKmh = 40f;
         public float serviceBrakeForce = 21000f;
         public float maxSpeedKmh = 185f;
         public float idleRpm = 850f;
@@ -79,13 +80,22 @@ namespace DriftGame.Vehicle
         public ParticleSystem leftRearSnowSpray;
         public ParticleSystem rightRearSnowSpray;
         public Light[] brakeLights;
+        public Light[] reverseLights;
         [Tooltip("Main rear taillight lens/bulb material that brightens deep red when pressing S (brake).")]
         public Material taillightEmissiveMat;
         [Tooltip("Long 3rd center stop-light strip at the top of the rear window (OFF when driving, bright red on S).")]
         public Material thirdBrakeLightMat;
+        [Tooltip("Dedicated white reverse-light strip in the BMW trunk taillights (OFF normally, crisp white in R).")]
+        public Material reverseLightMat;
 
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        private static readonly Color IdleTaillightEmission = new Color(0.14f, 0.0f, 0.0015f, 1f);
+        private static readonly Color ActiveBrakeEmission = new Color(0.62f, 0.0f, 0.0055f, 1f);
+        private static readonly Color ActiveThirdBrakeEmission = new Color(0.75f, 0.0f, 0.0065f, 1f);
+        private static readonly Color ActiveReverseEmission = new Color(2.65f, 2.80f, 3.05f, 1f);
         private float brakeLightBlend;
+        private float reverseLightBlend;
+        private float reverseEngageHoldTimer;
 
         // Live telemetry read by cockpit gauges, steering wheel, audio, and RAVE34 HUD
         public float SpeedKmh { get; private set; }
@@ -239,13 +249,34 @@ namespace DriftGame.Vehicle
             int groundedCount = 0;
             float maxWheelBankDepth = 0f;
 
-            // Determine drive/brake direction (auto reverse when stopped & holding S)
-            bool wantsReverse = BrakeInput > 0.1f && ThrottleInput < 0.05f && ForwardSpeedMs < 1.2f;
-            if (wantsReverse) CurrentGear = -1;
-            else if (CurrentGear == -1 && ThrottleInput > 0.1f && ForwardSpeedMs > -1.2f) CurrentGear = 1;
+            // Determine drive/brake direction (brief natural brake-hold before engaging Reverse when coming to a stop)
+            bool holdingBrakeAlone = BrakeInput > 0.1f && ThrottleInput < 0.05f;
+            if (CurrentGear != -1)
+            {
+                if (holdingBrakeAlone && ForwardSpeedMs < 0.45f)
+                {
+                    reverseEngageHoldTimer += dt;
+                    if (reverseEngageHoldTimer >= 0.16f)
+                        CurrentGear = -1;
+                }
+                else
+                {
+                    reverseEngageHoldTimer = 0f;
+                }
+            }
+            else
+            {
+                reverseEngageHoldTimer = 0f;
+                if (ThrottleInput > 0.1f && ForwardSpeedMs > -0.65f)
+                    CurrentGear = 1;
+            }
+
+            bool wantsReverse = CurrentGear == -1 && holdingBrakeAlone;
+            bool brakingFromReverse = CurrentGear == -1 && ThrottleInput > 0.05f && ForwardSpeedMs < -0.35f;
 
             // Normalized [1..0] top-speed taper (using SmoothRange [0..1], NOT Unity Mathf.SmoothStep!)
             float speedLimiter = 1f - ProceduralNoise.SmoothRange(maxSpeedKmh - 15f, maxSpeedKmh, SpeedKmh);
+            float reverseSpeedLimiter = 1f - ProceduralNoise.SmoothRange(maxReverseSpeedKmh - 8f, maxReverseSpeedKmh, SpeedKmh);
             float maxPerWheelSuspensionForce = vehicleMass * 9.81f * 2.15f;
 
             for (int i = 0; i < wheels.Length; i++)
@@ -307,11 +338,11 @@ namespace DriftGame.Vehicle
                     if (!w.isFront)
                     {
                         // RWD drive on rear axle
-                        if (CurrentGear == -1 && wantsReverse)
+                        if (wantsReverse)
                         {
-                            longForce -= BrakeInput * reverseForce * 0.5f;
+                            longForce -= BrakeInput * reverseForce * 0.5f * reverseSpeedLimiter;
                         }
-                        else if (ThrottleInput > 0.01f && !HandbrakeActive)
+                        else if (ThrottleInput > 0.01f && !HandbrakeActive && !brakingFromReverse)
                         {
                             // Torque curve peaks strongly in low/mid gears so initiating drifts is snappy
                             float gearTorqueBoost = CurrentGear <= 2 ? 1.22f : (CurrentGear <= 4 ? 1.06f : 0.92f);
@@ -319,11 +350,16 @@ namespace DriftGame.Vehicle
                         }
                     }
 
-                    // Service brakes (65% front / 35% rear bias) when moving forward
+                    // Service brakes (65% front / 35% rear bias) when braking from forward OR braking out of reverse
                     if (!wantsReverse && BrakeInput > 0.01f)
                     {
                         float bias = w.isFront ? 0.325f : 0.175f;
                         longForce -= Mathf.Sign(vLong) * Mathf.Min(Mathf.Abs(vLong) * 2800f, BrakeInput * serviceBrakeForce * bias);
+                    }
+                    else if (brakingFromReverse)
+                    {
+                        float bias = w.isFront ? 0.325f : 0.175f;
+                        longForce -= Mathf.Sign(vLong) * Mathf.Min(Mathf.Abs(vLong) * 2800f, ThrottleInput * serviceBrakeForce * bias);
                     }
 
                     // Handbrake locks rear axle
@@ -489,6 +525,7 @@ namespace DriftGame.Vehicle
             NormalizedSteer = 0f;
             DriftAngleDeg = 0f;
             CurrentGear = 1;
+            reverseEngageHoldTimer = 0f;
             CurrentRpm = idleRpm;
         }
 
@@ -583,15 +620,23 @@ namespace DriftGame.Vehicle
             SetSprayRate(leftRearSnowSpray, emissionRate);
             SetSprayRate(rightRearSnowSpray, emissionRate);
 
-            // Trigger brake lights + 3rd center rear-window stop light whenever the brake key ('S' / Down / LT) is pressed!
-            bool braking = BrakeInput > 0.05f;
-            float targetBlend = braking ? 1f : 0f;
-            brakeLightBlend = Mathf.MoveTowards(brakeLightBlend, targetBlend, Time.deltaTime * 18f);
+            // Brake lights + 3rd top LED bar:
+            // - Idle / normal night driving: dimmed sleek dark ruby red (3rd bar OFF).
+            // - Braking on 'S' (forward or stopping) or braking out of reverse on 'W': rich deep ruby red (no orange blowout!) + 3rd LED bar ON.
+            // White reverse lights:
+            // - ON whenever transmission is in Reverse (CurrentGear == -1).
+            bool reversing = CurrentGear == -1;
+            bool braking = (!reversing && BrakeInput > 0.05f)
+                || (reversing && ThrottleInput > 0.05f && ForwardSpeedMs < -0.35f)
+                || IsFailedOffTrack;
+
+            brakeLightBlend = Mathf.MoveTowards(brakeLightBlend, braking ? 1f : 0f, Time.deltaTime * 18f);
+            reverseLightBlend = Mathf.MoveTowards(reverseLightBlend, reversing ? 1f : 0f, Time.deltaTime * 16f);
 
             if (brakeLights != null)
             {
-                // Subtle deep red night running spill when idle; bright ruby flare when braking on 'S'
-                float targetIntensity = Mathf.Lerp(0.35f, 4.4f, brakeLightBlend);
+                // Dimmed moody crimson spill when cruising/idle; deeper ruby glow when braking
+                float targetIntensity = Mathf.Lerp(0.10f, 1.80f, brakeLightBlend);
                 for (int i = 0; i < brakeLights.Length; i++)
                 {
                     if (brakeLights[i] != null)
@@ -599,31 +644,46 @@ namespace DriftGame.Vehicle
                 }
             }
 
+            if (reverseLights != null)
+            {
+                float targetRevIntensity = Mathf.Lerp(0f, 8.5f, reverseLightBlend);
+                for (int i = 0; i < reverseLights.Length; i++)
+                {
+                    if (reverseLights[i] != null)
+                        reverseLights[i].intensity = targetRevIntensity;
+                }
+            }
+
             if (taillightEmissiveMat != null)
             {
-                // ACES-calibrated deep BMW LED ruby red: zero green + tiny blue counteracts ACES highlight orange-shift!
-                Color idleTail = new Color(0.55f, 0.0f, 0.005f, 1f);
-                Color activeBrake = new Color(2.85f, 0.0f, 0.024f, 1f);
+                taillightEmissiveMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
                 taillightEmissiveMat.EnableKeyword("_EMISSION");
-                taillightEmissiveMat.SetColor(EmissionColorId, Color.Lerp(idleTail, activeBrake, brakeLightBlend));
+                taillightEmissiveMat.SetColor(EmissionColorId, Color.Lerp(IdleTaillightEmission, ActiveBrakeEmission, brakeLightBlend));
             }
 
             if (thirdBrakeLightMat != null)
             {
-                // High-mount top rear-window LED stop bar: OFF when driving, bright vivid ruby LED strip matching brake lights on 'S'!
-                Color offThird = new Color(0.0f, 0.0f, 0.0f, 1f);
-                Color activeThird = new Color(3.15f, 0.0f, 0.028f, 1f);
+                thirdBrakeLightMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
                 thirdBrakeLightMat.EnableKeyword("_EMISSION");
-                thirdBrakeLightMat.SetColor(EmissionColorId, Color.Lerp(offThird, activeThird, brakeLightBlend));
+                thirdBrakeLightMat.SetColor(EmissionColorId, Color.Lerp(Color.black, ActiveThirdBrakeEmission, brakeLightBlend));
+            }
+
+            if (reverseLightMat != null)
+            {
+                reverseLightMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                reverseLightMat.EnableKeyword("_EMISSION");
+                reverseLightMat.SetColor(EmissionColorId, Color.Lerp(Color.black, ActiveReverseEmission, reverseLightBlend));
             }
         }
 
         private void OnDisable()
         {
             if (taillightEmissiveMat != null)
-                taillightEmissiveMat.SetColor(EmissionColorId, new Color(0.55f, 0.0f, 0.005f, 1f));
+                taillightEmissiveMat.SetColor(EmissionColorId, IdleTaillightEmission);
             if (thirdBrakeLightMat != null)
                 thirdBrakeLightMat.SetColor(EmissionColorId, Color.black);
+            if (reverseLightMat != null)
+                reverseLightMat.SetColor(EmissionColorId, Color.black);
         }
 
         private static void SetSprayRate(ParticleSystem ps, float rate)

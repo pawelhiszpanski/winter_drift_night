@@ -24,6 +24,8 @@ namespace DriftGame.Rendering
         public Transform centerMirrorPlane;
         public Camera leftMirrorCamera;
         public Transform leftMirrorPlane;
+        public Camera rightMirrorCamera;
+        public Transform rightMirrorPlane;
 
         [Header("Planar Road / Ice Reflection")]
         public Camera roadPlanarCamera;
@@ -35,6 +37,7 @@ namespace DriftGame.Rendering
 
         private RenderTexture centerMirrorRT;
         private RenderTexture leftMirrorRT;
+        private RenderTexture rightMirrorRT;
         private RenderTexture roadPlanarRT;
         private int frameCounter;
 
@@ -43,6 +46,7 @@ namespace DriftGame.Rendering
 
         public Material centerMirrorMaterial;
         public Material leftMirrorMaterial;
+        public Material rightMirrorMaterial;
 
         private void Start()
         {
@@ -55,14 +59,17 @@ namespace DriftGame.Rendering
 
             centerMirrorRT = CreateLowResRT("CenterMirror_PlanarRT", 512, 256);
             leftMirrorRT = CreateLowResRT("LeftMirror_PlanarRT", 512, 256);
+            rightMirrorRT = CreateLowResRT("RightMirror_PlanarRT", 512, 256);
             roadPlanarRT = CreateLowResRT("RoadIce_PlanarRT", 384, 192);
 
             if (centerMirrorCamera != null) centerMirrorCamera.targetTexture = centerMirrorRT;
             if (leftMirrorCamera != null) leftMirrorCamera.targetTexture = leftMirrorRT;
+            if (rightMirrorCamera != null) rightMirrorCamera.targetTexture = rightMirrorRT;
             if (roadPlanarCamera != null) roadPlanarCamera.targetTexture = roadPlanarRT;
 
             if (centerMirrorMaterial != null) centerMirrorMaterial.mainTexture = centerMirrorRT;
             if (leftMirrorMaterial != null) leftMirrorMaterial.mainTexture = leftMirrorRT;
+            if (rightMirrorMaterial != null) rightMirrorMaterial.mainTexture = rightMirrorRT;
             if (snowRoadMaterial != null)
             {
                 snowRoadMaterial.SetTexture(PlanarReflectionTexId, roadPlanarRT);
@@ -73,6 +80,7 @@ namespace DriftGame.Rendering
             // lockstep with the car's interpolated Rigidbody — ZERO high-speed lag or jitter!
             CalibrateRigidMirrorCamera(centerMirrorCamera, centerMirrorPlane, fov: 36f);
             CalibrateRigidMirrorCamera(leftMirrorCamera, leftMirrorPlane, fov: 34f);
+            CalibrateRigidMirrorCamera(rightMirrorCamera, rightMirrorPlane, fov: 38f);
         }
 
         private void LateUpdate()
@@ -83,6 +91,7 @@ namespace DriftGame.Rendering
             {
                 if (centerMirrorCamera != null) centerMirrorCamera.enabled = false;
                 if (leftMirrorCamera != null) leftMirrorCamera.enabled = false;
+                if (rightMirrorCamera != null) rightMirrorCamera.enabled = false;
                 if (roadPlanarCamera != null) roadPlanarCamera.enabled = false;
                 if (snowRoadMaterial != null) snowRoadMaterial.SetFloat(PlanarReflectionIntensityId, 0f);
                 return;
@@ -91,9 +100,10 @@ namespace DriftGame.Rendering
             if (snowRoadMaterial != null)
                 snowRoadMaterial.SetFloat(PlanarReflectionIntensityId, roadPlanarIntensity);
 
-            // Render BOTH cockpit mirrors EVERY frame (60 Hz!) locked rigidly to the car chassis — zero 20 Hz stutter or shake!
+            // Render ALL THREE cockpit mirrors EVERY frame (60 Hz!) locked rigidly to the car chassis — zero stutter or shake!
             if (centerMirrorCamera != null) centerMirrorCamera.enabled = true;
             if (leftMirrorCamera != null) leftMirrorCamera.enabled = true;
+            if (rightMirrorCamera != null) rightMirrorCamera.enabled = true;
 
             // Update subtle road ice planar reflection every 2nd frame for smooth GPU headroom
             frameCounter = (frameCounter + 1) % 2;
@@ -209,6 +219,7 @@ namespace DriftGame.Rendering
         {
             if (centerMirrorRT != null) centerMirrorRT.Release();
             if (leftMirrorRT != null) leftMirrorRT.Release();
+            if (rightMirrorRT != null) rightMirrorRT.Release();
             if (roadPlanarRT != null) roadPlanarRT.Release();
         }
     }
