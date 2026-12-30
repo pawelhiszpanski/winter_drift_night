@@ -1125,11 +1125,11 @@ namespace DriftGame.Editor
             Texture2D frameTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/bumper_frame.png");
 
             // Dedicated dynamic BMW rear lighting materials:
-            // 1) Main taillights (dimmed moody ruby red when cruising/idle, flares to rich crimson on 'S' brake)
+            // 1) Main taillights (gentle ruby red glow when cruising/idle, richer crimson on 'S' brake)
             taillightRunningBrakeMat = new Material(urpLit) { name = "BMW_taillight_running_brake" };
             if (lightsTex != null) taillightRunningBrakeMat.SetTexture("_BaseMap", lightsTex);
-            taillightRunningBrakeMat.SetColor("_BaseColor", new Color(0.16f, 0.004f, 0.003f, 1f));
-            EnableUrpEmission(taillightRunningBrakeMat, new Color(0.14f, 0.0f, 0.0015f, 1f));
+            taillightRunningBrakeMat.SetColor("_BaseColor", new Color(0.20f, 0.005f, 0.003f, 1f));
+            EnableUrpEmission(taillightRunningBrakeMat, new Color(0.28f, 0.0f, 0.0025f, 1f));
             taillightRunningBrakeMat.SetFloat("_Smoothness", 0.92f);
             CreateOrReplaceAsset(taillightRunningBrakeMat, $"{CarMaterialsFolder}/BMW_taillight_running_brake.mat");
 
@@ -1326,8 +1326,8 @@ namespace DriftGame.Editor
             if (key.Contains("tail_light") || key.Contains("detail_glass_red"))
             {
                 if (lightsTex != null) mat.SetTexture("_BaseMap", lightsTex);
-                mat.SetColor("_BaseColor", new Color(0.16f, 0.004f, 0.003f, 1f));
-                EnableUrpEmission(mat, new Color(0.14f, 0.0f, 0.0015f, 1f));
+                mat.SetColor("_BaseColor", new Color(0.20f, 0.005f, 0.003f, 1f));
+                EnableUrpEmission(mat, new Color(0.28f, 0.0f, 0.0025f, 1f));
                 mat.SetFloat("_Smoothness", 0.92f);
                 return mat;
             }
@@ -2012,17 +2012,17 @@ namespace DriftGame.Editor
                 var spot = blGo.AddComponent<Light>();
                 spot.type = LightType.Spot;
                 spot.color = new Color(1.0f, 0.018f, 0.006f); // Deep pure BMW crimson red (no orange shift!)
-                spot.intensity = 0.10f;
-                spot.range = 5.4f;
-                spot.spotAngle = 112f;
-                spot.innerSpotAngle = 55f;
+                spot.intensity = 0.04f;
+                spot.range = 3.6f;
+                spot.spotAngle = 92f;
+                spot.innerSpotAngle = 42f;
                 spot.shadows = LightShadows.None;
                 blGo.AddComponent<UniversalAdditionalLightData>();
                 brakeLights[i] = spot;
             }
             driftCtrl.brakeLights = brakeLights;
 
-            // Rear cool-white LED reverse backup lights — strictly backward-pointing Spot lights illuminating snow behind the BMW in R!
+            // Rear cool-white LED reverse backup lights — strictly backward-pointing compact Spot lights!
             var reverseLights = new Light[2];
             for (int i = 0; i < 2; i++)
             {
@@ -2034,9 +2034,9 @@ namespace DriftGame.Editor
                 spot.type = LightType.Spot;
                 spot.color = new Color(0.92f, 0.96f, 1.0f);
                 spot.intensity = 0f;
-                spot.range = 11f;
-                spot.spotAngle = 105f;
-                spot.innerSpotAngle = 52f;
+                spot.range = 5.2f;
+                spot.spotAngle = 86f;
+                spot.innerSpotAngle = 38f;
                 spot.shadows = LightShadows.None;
                 rlGo.AddComponent<UniversalAdditionalLightData>();
                 reverseLights[i] = spot;

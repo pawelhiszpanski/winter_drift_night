@@ -77,9 +77,11 @@ namespace DriftGame.Vehicle
         [Tooltip("Peak winter snow tire lateral friction on front axle (crisp turn-in & counter-steer bite).")]
         public float frontSnowMu = 0.64f;
         [Tooltip("Peak winter snow tire lateral friction on rear axle (playful RWD breakaway on snow).")]
-        public float rearSnowMu = 0.54f;
-        [Tooltip("Longitudinal snow-lug bite for brisk V8 launches, braking, and carrying speed through big drifts.")]
-        public float snowLongitudinalMu = 0.84f;
+        public float rearSnowMu = 0.53f;
+        [Tooltip("Longitudinal winter snow-lug traction for strong 0-150 km/h pull, braking, and carrying speed through drifts.")]
+        public float snowLongitudinalMu = 1.08f;
+        [Tooltip("Reflected engine flywheel inertia (kg*m^2) so wheels spool smoothly through gears instead of slamming redline instantly.")]
+        public float engineFlywheelInertia = 0.24f;
         [Tooltip("Maximum front wheel steering angle during straight/normal turn-in at low speed.")]
         public float maxTurnInAngle = 44f;
         [Tooltip("Full drift counter-steer lock angle so deep 50-65 deg snow slides can be caught smoothly.")]
@@ -114,13 +116,14 @@ namespace DriftGame.Vehicle
         public Material reverseLightMat;
 
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
-        private static readonly Color IdleTaillightEmission = new Color(0.14f, 0.0f, 0.0015f, 1f);
-        private static readonly Color ActiveBrakeEmission = new Color(0.62f, 0.0f, 0.0055f, 1f);
-        private static readonly Color ActiveThirdBrakeEmission = new Color(0.75f, 0.0f, 0.0065f, 1f);
-        private static readonly Color ActiveReverseEmission = new Color(2.65f, 2.80f, 3.05f, 1f);
+        private static readonly Color IdleTaillightEmission = new Color(0.28f, 0.0f, 0.0025f, 1f);
+        private static readonly Color ActiveBrakeEmission = new Color(0.78f, 0.0f, 0.0065f, 1f);
+        private static readonly Color ActiveThirdBrakeEmission = new Color(0.90f, 0.0f, 0.0075f, 1f);
+        private static readonly Color ActiveReverseEmission = new Color(2.45f, 2.60f, 2.85f, 1f);
 
-        // Authentic BMW M5 F10 6-gear drift-tuned ratios (2nd: ~100 km/h, 3rd: ~150 km/h, 6th: ~330 km/h)
+        // Authentic BMW M5 F10 6-gear drift-tuned ratios (1st: ~61, 2nd: ~103, 3rd: ~152, 6th: ~330 km/h)
         private static readonly float[] GearRatios = { 4.60f, 2.82f, 1.92f, 1.42f, 1.10f, 0.88f };
+        private static readonly float[] GearMinUpshiftKmh = { 24f, 60f, 100f, 138f, 175f, 999f };
         private const float FinalDriveRatio = 3.15f;
         private const float ReverseGearRatio = 3.35f;
         private const float DrivetrainEfficiency = 0.88f;
@@ -164,6 +167,7 @@ namespace DriftGame.Vehicle
         private float brakeLightBlend;
         private float reverseLightBlend;
         private float reverseEngageHoldTimer;
+        private float revLimiterHoldTimer;
         private float smoothedManualSteer;
         private float engineFlywheelRpm = 850f;
 
@@ -172,7 +176,7 @@ namespace DriftGame.Vehicle
             rb = GetComponent<Rigidbody>();
             rb.mass = vehicleMass;
             // Minimal artificial damping so the BMW has authentic mass inertia, weight transfer, and snappy Scandinavian flicks!
-            rb.linearDamping = 0.015f;
+            rb.linearDamping = 0.012f;
             rb.angularDamping = 0.06f;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
@@ -181,6 +185,28 @@ namespace DriftGame.Vehicle
 
             if (track == null)
                 track = FindFirstObjectByType<WinterForestTrack>();
+
+            // Keep rear brake & reverse light ground spill compact and realistic right behind the bumper!
+            if (brakeLights != null)
+            {
+                for (int i = 0; i < brakeLights.Length; i++)
+                {
+                    if (brakeLights[i] == null) continue;
+                    brakeLights[i].range = 3.6f;
+                    brakeLights[i].spotAngle = 92f;
+                    brakeLights[i].innerSpotAngle = 42f;
+                }
+            }
+            if (reverseLights != null)
+            {
+                for (int i = 0; i < reverseLights.Length; i++)
+                {
+                    if (reverseLights[i] == null) continue;
+                    reverseLights[i].range = 5.2f;
+                    reverseLights[i].spotAngle = 86f;
+                    reverseLights[i].innerSpotAngle = 38f;
+                }
+            }
 
             lastDistanceSamplePos = transform.position;
             engineFlywheelRpm = idleRpm;
@@ -514,6 +540,25 @@ namespace DriftGame.Vehicle
             // Compute wheel drive torque delivered to the rear axle (split 50/50 + M Active LSD)
             float totalRearDriveTorque = ComputeRearAxleDriveTorque(wantsReverse, reverseInput);
 
+            // Effective reflected drivetrain inertia per driven rear wheel: I_eff = I_wheel + 0.5 * I_engine * G^2
+            // This prevents 1st/2nd gear from instantly slamming redline in 0.03s and gives smooth, authentic V8 spool!
+            float currentGearRatio = CurrentGear == -1
+                ? ReverseGearRatio
+                : GearRatios[Mathf.Clamp(CurrentGear - 1, 0, GearRatios.Length - 1)];
+            float totalDriveRatio = currentGearRatio * FinalDriveRatio;
+            float drivenWheelInertia = (!ClutchPressed && !HandbrakeActive && CurrentGear != 0)
+                ? wheelInertia + 0.5f * engineFlywheelInertia * totalDriveRatio * totalDriveRatio
+                : wheelInertia;
+
+            // Keyboard-friendly BMW M-MDM straight-line launch assist:
+            // When accelerating DEAD STRAIGHT (not steering & not drifting), keep rear wheelspin in the optimal
+            // snow-digging window so holding 'W' rockets briskly through 1st->2nd->3rd instead of spinning in place.
+            // The INSTANT you steer or kick the tail out, 100% raw unfiltered RWD wheelspin is unlocked!
+            bool straightLineLaunchAssist = !wantsReverse && CurrentGear > 0 && !ClutchPressed && !HandbrakeActive
+                && clutchKickBoostTimer <= 0f
+                && Mathf.Abs(RawSteerInput) < 0.12f
+                && Mathf.Abs(DriftAngleDeg) < 6.5f;
+
             // 4. Pacejka Combined-Slip Winter Snow Tire Model + 4x Wheel-Spin Sub-Stepping
             float sumRearSpinRatio = 0f;
             float sumRearLatSlip = 0f;
@@ -526,11 +571,13 @@ namespace DriftGame.Vehicle
                 WheelAxlePoint w = wheels[i];
                 if (w == null) continue;
 
+                float activeWheelInertia = w.isFront ? wheelInertia : drivenWheelInertia;
+
                 if (!w.isGrounded)
                 {
                     // Airborne wheel coasts or spins freely under engine torque
                     if (!w.isFront && !HandbrakeActive && !ClutchPressed)
-                        w.angularVel += (totalRearDriveTorque * 0.5f / wheelInertia) * dt;
+                        w.angularVel += (totalRearDriveTorque * 0.5f / activeWheelInertia) * dt;
                     w.angularVel *= (1f - 2.5f * dt);
                     w.slipRatioLong = 0f;
                     w.slipAngleRad = 0f;
@@ -551,7 +598,7 @@ namespace DriftGame.Vehicle
                 // Anisotropic winter snow tire friction ellipse:
                 // Winter tread lugs dig longitudinally (brisk V8 launch & carrying speed through drifts)
                 // while sliding progressively laterally across packed snow & shiny ice ruts!
-                float surfaceMod = Mathf.Lerp(1.03f, 0.84f, w.rutIceFactor)
+                float surfaceMod = Mathf.Lerp(1.03f, 0.86f, w.rutIceFactor)
                                    * Mathf.Lerp(1.0f, 0.66f, Mathf.Clamp01(w.snowbankDepth));
                 float muLat = (w.isFront ? frontSnowMu : rearSnowMu) * surfaceMod;
                 float muLong = snowLongitudinalMu * surfaceMod;
@@ -606,9 +653,9 @@ namespace DriftGame.Vehicle
 
                     // Longitudinal slip ratio kappa
                     float wheelSurfaceSpeed = w.angularVel * w.tireRadius;
-                    float longDenom = Mathf.Max(Mathf.Abs(vLong), 2.4f);
-                    float kappa = Mathf.Clamp((wheelSurfaceSpeed - vLong) / longDenom, -2.5f, 4.5f);
-                    float sx = kappa / 0.16f; // Peak snow longitudinal slip ~16%
+                    float longDenom = Mathf.Max(Mathf.Abs(vLong), 2.5f);
+                    float kappa = Mathf.Clamp((wheelSurfaceSpeed - vLong) / longDenom, -2.5f, 4.0f);
+                    float sx = kappa / 0.18f; // Peak snow longitudinal slip ~18%
 
                     float combinedSlip = Mathf.Sqrt(sx * sx + sy * sy);
                     float fLong = 0f;
@@ -617,8 +664,8 @@ namespace DriftGame.Vehicle
                     if (combinedSlip > 0.0005f)
                     {
                         float normGrip = EvaluateSnowPacejka(combinedSlip, w.isFront);
-                        // Winter snow paddle bite keeps longitudinal push strong even under wheelspin while lateral drops cleanly!
-                        float longGrip = Mathf.Max(normGrip, w.isFront ? 0.78f : 0.68f);
+                        // Winter snow paddle bite keeps longitudinal drive strong even under wheelspin while lateral drops cleanly!
+                        float longGrip = Mathf.Max(normGrip, w.isFront ? 0.80f : 0.78f);
                         fLong = maxLongFriction * longGrip * (sx / combinedSlip);
                         fLat = -maxLatFriction * normGrip * (sy / combinedSlip);
                     }
@@ -633,11 +680,19 @@ namespace DriftGame.Vehicle
                     // Integrate wheel angular velocity from drive torque minus tire road reaction & brakes
                     if (!lockRearHandbrake)
                     {
-                        float roadReactionTorque = fLong * w.tireRadius;
-                        float rollingDragTorque = w.angularVel * 1.4f;
-                        float netTorque = driveTorque - roadReactionTorque - rollingDragTorque;
+                        float effDriveTorque = driveTorque;
+                        // M-MDM straight-line traction assist: modulates excess 1st/2nd wheelspin ONLY when driving straight!
+                        if (!w.isFront && straightLineLaunchAssist && kappa > 0.28f && effDriveTorque > 0f)
+                        {
+                            float excessSlip = Mathf.Clamp01((kappa - 0.28f) / 0.35f);
+                            effDriveTorque *= Mathf.Lerp(1.0f, 0.28f, excessSlip);
+                        }
 
-                        w.angularVel += (netTorque / wheelInertia) * subDt;
+                        float roadReactionTorque = fLong * w.tireRadius;
+                        float rollingDragTorque = w.angularVel * 0.85f;
+                        float netTorque = effDriveTorque - roadReactionTorque - rollingDragTorque;
+
+                        w.angularVel += (netTorque / activeWheelInertia) * subDt;
 
                         if (brakeTorque > 0.1f)
                         {
@@ -661,8 +716,9 @@ namespace DriftGame.Vehicle
                 float finalLongForce = accumLongForce / subSteps;
                 float finalLatForce = accumLatForce / subSteps;
 
-                // Natural snow rolling resistance
-                finalLongForce -= vLong * 68f;
+                // Realistic winter snow rolling resistance (~0.016 * normalLoad, ~300 N total instead of huge velocity-linear drag!)
+                float rollDrag = Mathf.Sign(vLong) * Mathf.Min(Mathf.Abs(vLong) * 80f, w.normalLoad * 0.016f) + vLong * 3.0f;
+                finalLongForce -= rollDrag;
 
                 // Low-speed static parking hold so car never drifts sideways when stopped on crowned snow
                 float speedBlend = Mathf.Clamp01(pointVel.magnitude / 1.9f);
@@ -855,43 +911,50 @@ namespace DriftGame.Vehicle
             }
 
             // Rev-limiter bounce near 7200 RPM (authentic BMW M5 V8 sound & tach bounce!)
-            IsHittingRevLimiter = engineFlywheelRpm >= redlineRpm - 90f && activeThrottle > 0.3f;
+            IsHittingRevLimiter = engineFlywheelRpm >= redlineRpm - 70f && activeThrottle > 0.3f;
             if (IsHittingRevLimiter)
             {
-                float bounce = Mathf.Sin(Time.time * 68f) * 160f;
-                CurrentRpm = Mathf.Clamp(redlineRpm - 110f + bounce, idleRpm, redlineRpm);
+                revLimiterHoldTimer += dt;
+                float bounce = Mathf.Sin(Time.time * 68f) * 140f;
+                CurrentRpm = Mathf.Clamp(redlineRpm - 95f + bounce, idleRpm, redlineRpm);
             }
             else
             {
+                revLimiterHoldTimer = 0f;
                 CurrentRpm = Mathf.Clamp(engineFlywheelRpm, idleRpm, redlineRpm);
             }
 
-            // Drift-Smart Automatic M-DCT Shifting (holds gear mid-drift so power never drops unexpectedly!)
+            // Drift-Smart Automatic M-DCT Shifting:
+            // - Accelerates smoothly 1 -> 2 -> 3 -> 4 -> 5 -> 6 without EVER getting trapped bouncing in 1st gear!
+            // - Holds gear slightly longer during sideways drifts so V8 torque stays right in the powerband!
             if (!manualTransmission && CurrentGear > 0 && gearShiftCooldown <= 0f && !ClutchPressed)
             {
                 float roadSpeedRpm = (Mathf.Max(0f, ForwardSpeedMs) / 0.34f) * (60f / (2f * Mathf.PI)) * totalRatio;
+                float minSpeedForUpshift = GearMinUpshiftKmh[Mathf.Clamp(CurrentGear - 1, 0, GearMinUpshiftKmh.Length - 1)];
 
-                // Upshift: wait for high RPM; while drifting, hold gear longer unless actual road speed also needs next gear!
                 bool shouldUpshift = CurrentGear < GearRatios.Length && ThrottleInput > 0.1f && !HandbrakeActive && (
-                    (!IsDrifting && CurrentRpm > 6650f && roadSpeedRpm > 4600f)
-                    || (IsDrifting && CurrentRpm > 7000f && roadSpeedRpm > 5900f)
+                    (!IsDrifting && CurrentRpm > 6550f && SpeedKmh >= minSpeedForUpshift)
+                    || (!IsDrifting && revLimiterHoldTimer > 0.35f)
+                    || (IsDrifting && CurrentRpm > 6950f && SpeedKmh >= minSpeedForUpshift * 1.25f)
                 );
 
                 // Downshift: kick down briskly when slowing into a bend so 2nd/3rd gear V8 torque is immediately ready!
-                float downshiftRpm = ThrottleInput > 0.45f ? 3650f : 2750f;
-                bool shouldDownshift = CurrentGear > 1 && roadSpeedRpm < downshiftRpm && CurrentRpm < downshiftRpm + 550f;
+                float downshiftRpm = ThrottleInput > 0.45f ? 3500f : 2650f;
+                bool shouldDownshift = CurrentGear > 1 && roadSpeedRpm < downshiftRpm && CurrentRpm < downshiftRpm + 500f;
 
                 if (shouldUpshift)
                 {
                     CurrentGear++;
-                    gearShiftCooldown = 0.32f;
-                    shiftTorqueCutTimer = 0.08f;
+                    gearShiftCooldown = 0.28f;
+                    shiftTorqueCutTimer = 0.06f;
+                    revLimiterHoldTimer = 0f;
                 }
                 else if (shouldDownshift)
                 {
                     CurrentGear--;
-                    gearShiftCooldown = 0.28f;
+                    gearShiftCooldown = 0.26f;
                     shiftTorqueCutTimer = 0.05f;
+                    revLimiterHoldTimer = 0f;
                     // Crisp M-DCT rev-match blip on downshift!
                     engineFlywheelRpm = Mathf.Min(redlineRpm - 400f, engineFlywheelRpm + 950f);
                 }
@@ -903,11 +966,16 @@ namespace DriftGame.Vehicle
             if (ClutchPressed || HandbrakeActive || shiftTorqueCutTimer > 0f || IsFailedOffTrack)
                 return 0f;
 
-            // S63 4.4L Twin-Turbo V8 broad flat torque plateau (strong from 1800 RPM right to 6800 RPM)
+            // S63 4.4L Twin-Turbo V8 broad flat torque plateau (strong from 1800 RPM right to 6900 RPM)
             float rpmNorm = Mathf.InverseLerp(idleRpm, redlineRpm, CurrentRpm);
-            float torqueCurve = 0.68f + 0.32f * Mathf.Sin(Mathf.Clamp01(rpmNorm * 1.18f) * Mathf.PI * 0.72f);
-            if (IsHittingRevLimiter)
-                torqueCurve *= 0.12f; // Rev limiter fuel cut!
+            float torqueCurve = 0.72f + 0.28f * Mathf.Sin(Mathf.Clamp01(rpmNorm * 1.18f) * Mathf.PI * 0.72f);
+
+            // Soft rev-limiter taper near 7200 RPM (NEVER stalls torque to zero/deadlock!)
+            if (engineFlywheelRpm > redlineRpm - 180f)
+            {
+                float overT = Mathf.InverseLerp(redlineRpm - 180f, redlineRpm + 120f, engineFlywheelRpm);
+                torqueCurve *= Mathf.Lerp(1.0f, 0.38f, overT);
+            }
 
             if (wantsReverse)
             {
@@ -1054,7 +1122,8 @@ namespace DriftGame.Vehicle
 
             if (brakeLights != null)
             {
-                float targetIntensity = Mathf.Lerp(0.10f, 1.80f, brakeLightBlend);
+                // Very subtle, compact red snow spill behind the bumper (NO blinding floodlight!)
+                float targetIntensity = Mathf.Lerp(0.04f, 0.42f, brakeLightBlend);
                 for (int i = 0; i < brakeLights.Length; i++)
                 {
                     if (brakeLights[i] != null)
@@ -1064,7 +1133,8 @@ namespace DriftGame.Vehicle
 
             if (reverseLights != null)
             {
-                float targetRevIntensity = Mathf.Lerp(0f, 8.5f, reverseLightBlend);
+                // Compact, subtle cool-white backup spill on the snow behind the trunk
+                float targetRevIntensity = Mathf.Lerp(0f, 0.85f, reverseLightBlend);
                 for (int i = 0; i < reverseLights.Length; i++)
                 {
                     if (reverseLights[i] != null)
