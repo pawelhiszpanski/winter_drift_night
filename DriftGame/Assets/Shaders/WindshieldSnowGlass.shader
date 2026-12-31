@@ -13,10 +13,10 @@ Shader "DriftGame/WindshieldSnowGlass"
         _WindowOpenClip("Power Window Door Sill Clip V", Range(-0.05, 1.05)) = -0.05
         _StreakOffset("Wet Streak Scroll", Float) = 0.0
         _SpeedNorm("Car Speed Normalized", Range(0.0, 1.0)) = 0.0
-        _HeadlightGlow("Forward Headlight Scatter", Range(0.0, 2.0)) = 0.72
+        _HeadlightGlow("Forward Headlight Scatter", Range(0.0, 2.0)) = 0.68
         _LeftWiperParams("Left Wiper (px, py, rMax, endRad)", Vector) = (0.088, -0.085, 0.468, 1.518)
         _RightWiperParams("Right Wiper (px, py, rMax, endRad)", Vector) = (0.495, -0.085, 0.382, 1.990)
-        _WiperStreakStrength("Concentric Wiper Micro-Streak Visibility", Range(0.0, 1.0)) = 0.55
+        _WiperStreakStrength("Concentric Wiper Micro-Streak Visibility", Range(0.0, 1.0)) = 0.42
     }
 
     SubShader
@@ -119,16 +119,7 @@ Shader "DriftGame/WindshieldSnowGlass"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
-            float Fbm2D(float2 p)
-            {
-                float v = 0.0;
-                v += 0.52 * ValueNoise2D(p);
-                v += 0.30 * ValueNoise2D(p * 2.17 + float2(5.3, 1.9));
-                v += 0.18 * ValueNoise2D(p * 4.61 + float2(11.7, 8.2));
-                return v;
-            }
-
-            // Realistic 3D wet rain & melting-snow droplet layer: returns (mask, rimSpec, shadowCrescent)
+            // Realistic 3D hemispherical wet water & melting-snow droplet layer: returns (mask, rimSpec, shadowCrescent)
             half3 WetDropletLayer(float2 uv, float2 scale, half density, half sizeScale, half stretchX, half stretchY)
             {
                 float2 p = uv * scale;
@@ -146,23 +137,22 @@ Shader "DriftGame/WindshieldSnowGlass"
                 d.x /= (1.0 + stretchX * 0.75);
                 d.y /= (1.0 + stretchY * 0.75);
 
-                float r = (0.072 + rnd.x * 0.115) * (float)sizeScale;
+                float r = (0.068 + rnd.x * 0.108) * (float)sizeScale;
                 float dist = length(d);
                 if (dist >= r) return half3(0.0h, 0.0h, 0.0h);
 
                 float normR = dist / r;
                 half bodyMask = (1.0h - (half)smoothstep(0.66, 1.0, normR)) * active;
 
-                // 3D hemispherical water bead lighting: crisp glossy highlight + refracted dark bottom edge
                 float2 n2 = d / max(r, 0.0001);
                 half upperGlint = (half)pow(saturate(dot(normalize(float3(n2, 0.85)), normalize(float3(-0.24, 0.62, 0.75)))), 14.0) * active;
                 half edgeRim = (half)smoothstep(0.42, 0.86, normR) * (1.0h - (half)smoothstep(0.86, 1.0, normR)) * active;
                 half darkBottom = saturate((half)(-n2.y) * 0.75h) * bodyMask;
 
-                return half3(bodyMask, upperGlint * 1.55h + edgeRim * 0.82h, darkBottom);
+                return half3(bodyMask, upperGlint * 1.50h + edgeRim * 0.80h, darkBottom);
             }
 
-            // Crisp clinging frozen snow crystals & fine slush grains
+            // Crisp clinging frozen snow crystals & fine winter mist specks
             half SnowCrystalLayer(float2 uv, float2 scale, half density, half sizeScale)
             {
                 float2 p = uv * scale;
@@ -176,45 +166,23 @@ Shader "DriftGame/WindshieldSnowGlass"
                 if (active <= 0.001h) return 0.0h;
 
                 float2 d = f - (0.20 + rnd * 0.60);
-                float r = (0.048 + rnd.y * 0.088) * (float)sizeScale;
+                float r = (0.044 + rnd.y * 0.082) * (float)sizeScale;
                 float dist = length(d);
                 return (1.0h - (half)smoothstep(r * 0.25, r, dist)) * active;
             }
 
-            // Sinuous vertical meltwater rivulets trickling down through the wet frost/slush in unwiped zones:
-            // Returns (clearChannelMask, glossyEdgeHighlight)
-            half2 MeltwaterRivulets(float2 uv, float scroll)
+            // Analytical per-pixel wiper arc coverage (eliminates 256x128 mask stair-stepping along curved arcs!)
+            half EvaluateAnalyticalWiperArc(float2 uv, float4 wiperParams)
             {
-                float colScale = 24.0;
-                float xPos = uv.x * colScale;
-                float colId = floor(xPos);
-                float colRnd = Hash11(colId * 17.3 + 4.1);
+                float2 d = float2(uv.x - wiperParams.x, (uv.y - wiperParams.y) * 0.52);
+                float r = length(d);
+                float ang = atan2(d.y, d.x);
 
-                // Only ~42% of columns have an active meltwater trickle
-                half hasTrack = (half)smoothstep(0.54, 0.64, colRnd);
-                if (hasTrack <= 0.001h) return half2(0.0h, 0.0h);
-
-                // Organic meandering wobble as water trickles downward under gravity
-                float wiggle = sin(uv.y * 16.0 + colId * 3.7) * 0.18
-                             + sin(uv.y * 37.0 + colId * 9.1) * 0.09;
-                float localX = frac(xPos) - 0.5 - wiggle;
-                float absX = abs(localX);
-
-                // Rivulets originate mostly from melting snow clumps in the upper half of the glass
-                float startY = 0.22 + Hash11(colId * 9.7 + 1.3) * 0.52;
-                half vMask = (half)smoothstep(startY, startY + 0.26, uv.y);
-
-                // Slow glistening bead pulsing downward along the wet channel
-                float beadPhase = frac(uv.y * 3.2 + scroll * (0.10 + colRnd * 0.08) + colRnd * 5.0);
-                half beadGlint = (half)smoothstep(0.84, 0.96, beadPhase) * (1.0h - (half)smoothstep(0.96, 1.0, beadPhase));
-
-                float trackHalfW = 0.055 + colRnd * 0.045;
-                half clearChannel = (1.0h - (half)smoothstep(trackHalfW * 0.35, trackHalfW, absX)) * hasTrack * vMask;
-                half glossyRim = (half)smoothstep(trackHalfW * 0.55, trackHalfW * 1.05, absX)
-                               * (1.0h - (half)smoothstep(trackHalfW * 1.05, trackHalfW * 1.85, absX))
-                               * hasTrack * vMask;
-
-                return half2(clearChannel, saturate(glossyRim * 0.95h + clearChannel * beadGlint * 1.15h));
+                half rIn  = (half)smoothstep(0.012, 0.026, r);
+                half rOut = 1.0h - (half)smoothstep(wiperParams.z - 0.010, wiperParams.z + 0.012, r);
+                half aIn  = (half)smoothstep(0.015, 0.045, ang);
+                half aOut = 1.0h - (half)smoothstep(wiperParams.w - 0.020, wiperParams.w + 0.018, ang);
+                return rIn * rOut * aIn * aOut;
             }
 
             // Ultra-delicate concentric rubber-wiper micro-streaks inside the swept arcs
@@ -227,7 +195,6 @@ Shader "DriftGame/WindshieldSnowGlass"
                 float ang = atan2(d.y, d.x);
                 if (ang < 0.02 || ang > wiperParams.w + 0.015) return 0.0h;
 
-                // Fine concentric hairline rubber streaks (non-uniform spacing so it looks organic, never banded)
                 float rScaled1 = r * 260.0;
                 float rScaled2 = r * 115.0;
                 float n1 = Hash11(floor(rScaled1) + 3.1);
@@ -235,16 +202,15 @@ Shader "DriftGame/WindshieldSnowGlass"
                 float f1 = abs(frac(rScaled1) - 0.5) * 2.0;
                 float f2 = abs(frac(rScaled2) - 0.5) * 2.0;
 
-                half fineArc = (1.0h - (half)smoothstep(0.18, 0.72, f1)) * (half)smoothstep(0.66, 0.94, n1);
-                half medArc  = (1.0h - (half)smoothstep(0.22, 0.80, f2)) * (half)smoothstep(0.76, 0.97, n2);
+                half fineArc = (1.0h - (half)smoothstep(0.18, 0.72, f1)) * (half)smoothstep(0.68, 0.95, n1);
+                half medArc  = (1.0h - (half)smoothstep(0.22, 0.80, f2)) * (half)smoothstep(0.78, 0.97, n2);
 
-                // Slightly stronger near outer 35% of arc & gently broken up along the sweep angle
                 float angBreak = 0.45 + 0.55 * ValueNoise2D(float2(r * 28.0, ang * 5.5));
                 half radialWeight = (half)smoothstep(0.10, wiperParams.z, r) * (0.45h + 0.55h * (half)smoothstep(wiperParams.z * 0.58, wiperParams.z, r));
                 half outerEdgeFade = 1.0h - (half)smoothstep(wiperParams.z - 0.008, wiperParams.z + 0.004, r);
                 half angFade = (half)smoothstep(0.02, 0.14, ang) * (1.0h - (half)smoothstep(wiperParams.w - 0.05, wiperParams.w + 0.01, ang));
 
-                return saturate((fineArc * 0.70h + medArc * 0.55h) * (half)angBreak * radialWeight * outerEdgeFade * angFade);
+                return saturate((fineArc * 0.65h + medArc * 0.50h) * (half)angBreak * radialWeight * outerEdgeFade * angFade);
             }
 
             Varyings Vert(Attributes input)
@@ -274,96 +240,91 @@ Shader "DriftGame/WindshieldSnowGlass"
                 }
 
                 half snowAccum;
-                half wetFrostVeil = 0.0h;
-                half snowClumps = 0.0h;
-                half rivuletSpec = 0.0h;
+                half subtleWetVeil = 0.0h;
+                half arcRimBeads = 0.0h;
                 half wiperArcStreaks = 0.0h;
-                half slushRidge = 0.0h;
 
                 if (_IsSideWindow < 0.5)
                 {
-                    // Front windshield: live 256x128 wiper-cleared R8 mask
-                    snowAccum = SAMPLE_TEXTURE2D(_SnowMaskTex, sampler_SnowMaskTex, glassUV).r;
+                    // Front windshield: combine live R8 mask with silky-smooth per-pixel analytical wiper arcs
+                    // so the curved boundary is razor-smooth with ZERO stair-step pixels!
+                    half texMask = SAMPLE_TEXTURE2D(_SnowMaskTex, sampler_SnowMaskTex, glassUV).r;
+                    half arcL = EvaluateAnalyticalWiperArc(glassUV, _LeftWiperParams);
+                    half arcR = EvaluateAnalyticalWiperArc(glassUV, _RightWiperParams);
+                    half inWipedZone = max(arcL, arcR);
 
-                    // 1) Translucent wet frost & rain film in unwiped areas (keeps sky, trees & headlights visible THROUGH!)
-                    half unwipedMask = smoothstep(0.32h, 0.68h, snowAccum);
-                    float fbmBroad = Fbm2D(glassUV * float2(11.0, 6.2) + float2(2.4, 5.1));
-                    float fbmFine  = Fbm2D(glassUV * float2(29.0, 16.0) + float2(8.7, 1.3));
+                    // Unwiped zone: crisp side-window-style dense droplets & snow crystals (+ subtle light wet veil)
+                    // Wiped zone: tracks live falling snow between wiper sweeps!
+                    half unwipedBase = 0.68h + (half)ValueNoise2D(glassUV * float2(14.0, 7.5)) * 0.18h;
+                    snowAccum = lerp(max(texMask, unwipedBase), texMask, inWipedZone);
 
-                    // 2) Vertical meltwater rivulets trickling down from top snow patches through the frost!
-                    half2 riv = MeltwaterRivulets(glassUV, _StreakOffset);
-                    half rivClear = riv.x * unwipedMask;
-                    rivuletSpec = riv.y * unwipedMask;
+                    half unwipedZone = 1.0h - inWipedZone;
 
-                    // 3) Organic patchy white snow & slush clumps (heavier near top roof edge, A-pillar, & right corner;
-                    //    semi-transparent wet glass gaps between clumps so you ALWAYS see through!)
-                    float topBorderBias = smoothstep(0.55, 0.96, glassUV.y) * 0.26
-                                        + (1.0 - smoothstep(0.0, 0.14, glassUV.x)) * 0.22
-                                        + smoothstep(0.76, 1.0, glassUV.x) * 0.14;
-                    float clumpField = fbmBroad * 0.66 + fbmFine * 0.34 + topBorderBias;
-                    snowClumps = smoothstep(0.62h, 0.86h, (half)clumpField) * unwipedMask * (1.0h - rivClear * 0.72h);
+                    // Very subtle, tasteful translucent cold-glass mist in unwiped area (NEVER chalky white!)
+                    float edgeNoise = ValueNoise2D(glassUV * float2(18.0, 10.0) + float2(3.1, 7.4));
+                    float borderBias = smoothstep(0.65, 1.0, glassUV.y) * 0.06
+                                     + (1.0 - smoothstep(0.0, 0.11, glassUV.x)) * 0.05;
+                    subtleWetVeil = unwipedZone * (0.075h + (half)edgeNoise * 0.065h + (half)borderBias);
 
-                    // Crisp pushed wet-slush rim right along the wiper boundary arc (where snowAccum transitions ~0.35..0.75)
-                    slushRidge = smoothstep(0.84h, 0.98h, snowAccum) * (0.45h + 0.55h * (half)fbmFine);
+                    // Subtle thin wet-snow bead rim right along the smooth outer curve of the wiper arcs
+                    half edgeBand = smoothstep(0.02h, 0.45h, inWipedZone) * (1.0h - smoothstep(0.45h, 0.96h, inWipedZone));
+                    arcRimBeads = edgeBand * (0.55h + 0.45h * (half)edgeNoise) * 0.24h;
 
-                    // Translucent wet icy haze in the non-clump gaps (intentionally semi-transparent ~0.18..0.30!)
-                    wetFrostVeil = unwipedMask * (0.16h + 0.16h * (half)fbmBroad) * (1.0h - rivClear * 0.65h);
-
-                    // 4) Delicate concentric rubber-wiper micro-streaks inside the cleared area
-                    half clearedZone = 1.0h - smoothstep(0.18h, 0.48h, snowAccum);
+                    // Delicate concentric rubber-wiper micro-streaks inside the cleared area
+                    half clearedZone = inWipedZone * (1.0h - smoothstep(0.18h, 0.48h, texMask));
                     half sL = EvaluateConcentricWiperStreak(glassUV, _LeftWiperParams);
                     half sR = EvaluateConcentricWiperStreak(glassUV, _RightWiperParams);
                     wiperArcStreaks = max(sL, sR) * clearedZone * _WiperStreakStrength;
                 }
                 else
                 {
-                    // Side windows (glassLF / glassRF): rich RAVE34 wind-blown melting snow droplets & bright streetlamp glints!
+                    // Side windows (glassLF / glassRF): crisp RAVE34 wet droplets & snow specks!
                     float borderBias = saturate((1.0 - glassUV.y) * 0.35 + abs(glassUV.x - 0.5) * 0.45);
                     snowAccum = _SideSnowAmount * (0.58h + (half)borderBias * 0.42h);
                 }
 
-                // Wind-driven droplet drift
+                // Wind-driven droplet drift — STRICTLY 0 when parked (_StreakOffset stops & _SpeedNorm == 0)!
                 float2 driftUV = glassUV;
                 half sX = 0.0h, sY = 0.0h;
                 if (_IsSideWindow > 0.5)
                 {
                     driftUV.x += _StreakOffset * 0.085;
-                    driftUV.y -= _StreakOffset * 0.015;
-                    sX = _SpeedNorm * 0.70h;
+                    driftUV.y -= _StreakOffset * 0.012;
+                    sX = _SpeedNorm * 0.72h;
                 }
                 else
                 {
-                    driftUV.y += _StreakOffset * 0.018; // Subtle gravity creep on unwiped wet droplets
-                    sY = 0.25h + _SpeedNorm * 0.35h;
+                    driftUV.y -= _StreakOffset * 0.032;
+                    sY = _SpeedNorm * 0.42h;
                 }
 
-                // 3-scale 3D Glistening Wet Rain & Snow-Melt Droplets
-                half dropDensity = (_IsSideWindow < 0.5)
-                    ? saturate(snowAccum * 1.25h)
+                // 3-scale 3D Glistening Wet Water Droplets (front unwiped is ~30% richer than side window!)
+                half dropDens = (_IsSideWindow < 0.5)
+                    ? saturate(snowAccum * 1.32h)
                     : saturate(snowAccum * 1.15h);
-                half3 dropFine = WetDropletLayer(glassUV, float2(185.0, 86.0), saturate(dropDensity * 1.05h), 0.96h, sX * 0.3h, sY * 0.3h);
-                half3 dropMed  = WetDropletLayer(driftUV + float2(4.1, 2.3), float2(96.0, 46.0), saturate(dropDensity * 0.92h), 1.02h, sX, sY);
-                half3 dropBig  = WetDropletLayer(driftUV + float2(11.4, 6.7), float2(48.0, 24.0), saturate((dropDensity - 0.20h) * 0.78h), 0.98h, sX * 1.1h, sY * 1.2h);
+                half3 dropFine = WetDropletLayer(glassUV, float2(182.0, 82.0), saturate(dropDens * 1.05h), 0.96h, sX * 0.3h, sY * 0.3h);
+                half3 dropMed  = WetDropletLayer(driftUV + float2(4.1, 2.3), float2(96.0, 44.0), saturate(dropDens * 0.90h), 1.00h, sX, sY);
+                half3 dropBig  = WetDropletLayer(driftUV + float2(11.4, 6.7), float2(50.0, 23.0), saturate((dropDens - 0.14h) * 0.72h), 0.92h, sX * 1.1h, sY * 1.1h);
 
-                // Crisp clinging frozen snow crystals mixed in with the wet beads
-                half crystalFine = SnowCrystalLayer(glassUV + float2(1.7, 5.2), float2(240.0, 110.0), saturate(snowAccum * 1.05h), 0.95h);
-                half crystalMed  = SnowCrystalLayer(glassUV + float2(8.3, 1.4), float2(126.0, 58.0), saturate((snowAccum - 0.14h) * 0.85h), 0.92h);
+                // Fine clinging winter snowflakes & frost crystals scattered among the wet droplets
+                half crystalFine = SnowCrystalLayer(glassUV + float2(1.7, 5.2), float2(235.0, 108.0), saturate(snowAccum * 1.15h), 0.95h);
+                half crystalMed  = SnowCrystalLayer(glassUV + float2(8.3, 1.4), float2(124.0, 56.0), saturate((snowAccum - 0.08h) * 0.82h), 0.92h);
 
-                half dropMask  = saturate(dropFine.x * 0.62h + dropMed.x * 0.88h + dropBig.x * 0.82h);
-                half dropSpec  = saturate(dropFine.y * 0.58h + dropMed.y * 1.00h + dropBig.y * 1.12h + rivuletSpec * 0.95h);
-                half dropShade = saturate(dropFine.z * 0.45h + dropMed.z * 0.65h + dropBig.z * 0.68h);
-                half crystalMask = saturate(crystalFine * 0.62h + crystalMed * 0.85h);
+                half dropMask  = saturate(dropFine.x * 0.65h + dropMed.x * 0.88h + dropBig.x * 0.80h);
+                half dropSpec  = saturate(dropFine.y * 0.58h + dropMed.y * 0.98h + dropBig.y * 1.08h);
+                half dropShade = saturate(dropFine.z * 0.45h + dropMed.z * 0.65h + dropBig.z * 0.65h);
+                half crystalMask = saturate(crystalFine * 0.66h + crystalMed * 0.86h);
 
-                // URP Forward+ lighting: every wet droplet, snow clump, rivulet & wiper streak catches moon, headlights & streetlamps!
+                // URP Forward+ lighting: every wet droplet & snowflake catches moonlight, Xenon headlights & amber streetlamps!
                 half3 viewDirWS = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half3 nWS = normalize(i.normalWS);
                 half fresnel = pow(saturate(1.0h - abs(dot(nWS, viewDirWS))), 3.4h);
 
                 Light mainLight = GetMainLight();
-                half3 ambientCol = half3(0.15h, 0.21h, 0.31h) + mainLight.color * 0.40h;
-                half3 headlightCol = half3(0.44h, 0.52h, 0.66h) * _HeadlightGlow;
+                half3 ambientCol = half3(0.11h, 0.15h, 0.23h) + mainLight.color * 0.34h;
+                half3 headlightCol = half3(0.40h, 0.48h, 0.62h) * _HeadlightGlow;
                 half3 lightAccum = ambientCol + headlightCol;
-                half3 specLightAccum = mainLight.color * 0.72h + headlightCol * 0.95h;
+                half3 specLightAccum = mainLight.color * 0.62h + headlightCol * 0.90h;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 InputData inputData = (InputData)0;
@@ -377,46 +338,31 @@ Shader "DriftGame/WindshieldSnowGlass"
                 LIGHT_LOOP_BEGIN(pixelLightCount)
                     Light addLight = GetAdditionalLight(lightIndex, i.positionWS, inputData.shadowMask);
                     half atten = addLight.distanceAttenuation;
-                    lightAccum += addLight.color * (atten * 0.55h);
-                    specLightAccum += addLight.color * (atten * 1.25h);
+                    lightAccum += addLight.color * (atten * 0.52h);
+                    specLightAccum += addLight.color * (atten * 1.18h);
                 LIGHT_LOOP_END
                 #endif
 
-                // Glossy translucent water beads & rivulets (dark refracted underside + bright sparkling specular rim)
-                half3 wetBeadCol = _SnowColor.rgb * min(lightAccum, half3(1.85h, 1.75h, 1.65h)) * (0.48h - dropShade * 0.26h)
-                                 + min(specLightAccum, half3(2.5h, 2.2h, 1.9h)) * dropSpec * 0.98h;
+                half3 wetBeadCol = _SnowColor.rgb * min(lightAccum, half3(1.80h, 1.70h, 1.60h)) * (0.50h - dropShade * 0.28h)
+                                 + min(specLightAccum, half3(2.4h, 2.1h, 1.8h)) * dropSpec * 0.95h;
 
-                // Soft bright snow clumps, fine frost crystals & pushed wiper slush ridge
-                half3 snowCol = _SnowColor.rgb * min(lightAccum, half3(2.15h, 2.00h, 1.90h));
+                half3 crystalCol = _SnowColor.rgb * min(lightAccum, half3(2.10h, 1.95h, 1.85h));
 
-                // Delicate glassy sheen for concentric wiper micro-streaks inside the cleared area
-                half3 streakCol = lerp(_SnowColor.rgb * min(lightAccum, half3(1.4h, 1.4h, 1.5h)),
-                                       min(specLightAccum, half3(1.8h, 1.7h, 1.6h)), 0.55h);
+                half3 streakCol = lerp(_SnowColor.rgb * min(lightAccum, half3(1.3h, 1.3h, 1.4h)),
+                                       min(specLightAccum, half3(1.7h, 1.6h, 1.5h)), 0.50h);
 
-                half snowPatchWeight = saturate(snowClumps * 0.85h + slushRidge * 0.72h + crystalMask * 0.78h);
-                half wetWeight = saturate(dropMask * 0.68h + dropSpec * 0.58h + wetFrostVeil);
+                half frostHaze = subtleWetVeil + arcRimBeads;
+                half wetWeight = saturate(dropMask * 0.74h + dropSpec * 0.56h);
+                half totalVis = saturate(wetWeight * 0.76h + crystalMask * 0.84h + frostHaze + wiperArcStreaks * 0.12h);
 
-                // Keep unwiped wet glass translucent (~0.24..0.52) so trees/headlights show through,
-                // rising to ~0.76 ONLY on thick white snow clumps & pushed wiper slush ridges!
-                half totalAlphaRaw = saturate(
-                    wetFrostVeil * 0.85h
-                  + dropMask * 0.34h
-                  + dropSpec * 0.32h
-                  + crystalMask * 0.36h
-                  + snowClumps * 0.56h
-                  + slushRidge * 0.42h
-                  + wiperArcStreaks * 0.14h);
+                half3 cleanGlassCol = _GlassTint.rgb * (0.28h + fresnel * 0.88h) * (lightAccum * 0.50h + 0.14h);
+                half cleanAlpha = saturate(_GlassTint.a + fresnel * 0.08h);
 
-                half3 cleanGlassCol = _GlassTint.rgb * (0.28h + fresnel * 0.85h) * (lightAccum * 0.48h + 0.14h);
-                half cleanAlpha = saturate(_GlassTint.a + fresnel * 0.07h);
+                half3 snowAndWetCol = lerp(wetBeadCol, crystalCol, saturate(crystalMask * 1.10h + frostHaze * 1.05h));
+                snowAndWetCol = lerp(snowAndWetCol, streakCol, saturate(wiperArcStreaks * 1.35h * (1.0h - crystalMask)));
 
-                half3 combinedCol = lerp(wetBeadCol, snowCol, saturate(snowPatchWeight * 0.95h));
-                combinedCol = lerp(combinedCol, streakCol, saturate(wiperArcStreaks * 1.4h * (1.0h - snowPatchWeight)));
-
-                half visBlend = saturate(totalAlphaRaw * 1.65h);
-                half3 finalRGB = lerp(cleanGlassCol, combinedCol, visBlend);
-                half maxGlassAlpha = (_IsSideWindow < 0.5) ? 0.78h : 0.68h;
-                half finalAlpha = saturate(lerp(cleanAlpha, maxGlassAlpha, totalAlphaRaw));
+                half3 finalRGB = lerp(cleanGlassCol, snowAndWetCol, saturate(totalVis * 1.35h));
+                half finalAlpha = saturate(lerp(cleanAlpha, 0.72h, totalVis));
 
                 // Subtle polished tempered-glass rim along the exposed top edge of a lowered side window
                 if (topGlassRim > 0.001h)

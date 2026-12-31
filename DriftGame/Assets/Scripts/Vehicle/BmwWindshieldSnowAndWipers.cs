@@ -455,13 +455,15 @@ namespace DriftGame.Vehicle
             }
 
             float speedKmh = car != null ? car.SpeedKmh : 0f;
-            float speedNorm = Mathf.Clamp01(speedKmh / 120f);
+            float fwdSpeedKmh = car != null ? Mathf.Max(0f, car.ForwardSpeedMs * 3.6f) : 0f;
+            float speedNorm = Mathf.Clamp01(fwdSpeedKmh / 115f);
             float snowbankBoost = car != null ? car.SnowbankImpactIntensity * (speedKmh > 10f ? 0.42f : 0f) : 0f;
             float driftSprayBoost = (car != null && car.IsDrifting) ? car.RearSlipIntensity * 0.06f : 0f;
 
-            // Update shader dynamic streak scrolling, wiper micro-streak sheen & speed factor on BOTH windshield and side windows!
-            streakScroll += dt * (0.15f + speedNorm * 1.45f);
-            wiperStreakVisibility = Mathf.Lerp(wiperStreakVisibility, 0.42f, 1f - Mathf.Exp(-0.35f * dt));
+            // Droplets stay 100% stationary when parked — wind only streams them backward once actually driving!
+            float moveGate = Mathf.Clamp01((fwdSpeedKmh - 5f) / 28f);
+            streakScroll += dt * (moveGate * moveGate * (0.35f + speedNorm * 1.45f));
+            wiperStreakVisibility = Mathf.Lerp(wiperStreakVisibility, 0.36f, 1f - Mathf.Exp(-0.35f * dt));
             if (frontGlassMat != null)
             {
                 frontGlassMat.SetFloat(StreakOffsetId, streakScroll);
