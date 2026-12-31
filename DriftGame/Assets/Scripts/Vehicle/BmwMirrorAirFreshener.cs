@@ -24,14 +24,15 @@ namespace DriftGame.Vehicle
         public float restYawDeg = 16f;
 
         [Header("Pendulum Physics")]
-        public float swingStiffness = 38f;
-        public float swingDamping = 3.1f;
-        public float lateralGain = 4.6f;
-        public float longitudinalGain = 3.4f;
-        public float maxRollDeg = 54f;
-        public float maxPitchDeg = 36f;
-        public float twistStiffness = 11f;
-        public float twistDamping = 1.65f;
+        public float swingStiffness = 30f;
+        public float swingDamping = 3.5f;
+        public float lateralAccelScale = 1.30f;
+        public float longitudinalAccelScale = 1.20f;
+        public float maxRollDeg = 46f;
+        public float maxPitchBackDeg = 42f;
+        public float maxPitchForwardDeg = 28f;
+        public float twistStiffness = 7.5f;
+        public float twistDamping = 1.9f;
 
         private Rigidbody carRb;
         private Transform pendulumPivot;
@@ -43,9 +44,11 @@ namespace DriftGame.Vehicle
         private Material cordMat;
         private Texture2D treeTex;
 
-        private Vector3 prevWorldVel;
-        private bool hasPrevVel;
-        private Vector3 smoothedLocalAccel;
+        private Vector3 prevFixedWorldVel;
+        private Vector3 prevFixedAngVel;
+        private bool hasPrevFixedState;
+        private Vector3 fixedWorldPointAccel;
+        private float fixedYawRateRad;
 
         private float rollDeg;
         private float rollVel;
@@ -143,69 +146,89 @@ namespace DriftGame.Vehicle
             freshenerRenderers = rendList.ToArray();
         }
 
+        private void FixedUpdate()
+        {
+            if (carRb == null || pendulumPivot == null) return;
+
+            float fdt = Mathf.Max(0.0005f, Time.fixedDeltaTime);
+            Vector3 vel = carRb.linearVelocity;
+            Vector3 omega = carRb.angularVelocity;
+
+            if (hasPrevFixedState)
+            {
+                // Exact rigid-body acceleration at the mirror mount point: a_p = a_com + alpha x r + omega x (omega x r)
+                // Computed in FixedUpdate so there is zero frame-rate aliasing / velocity-step jitter!
+                Vector3 aCom = (vel - prevFixedWorldVel) / fdt;
+                Vector3 alpha = (omega - prevFixedAngVel) / fdt;
+                Vector3 rWorld = pendulumPivot.position - carRb.worldCenterOfMass;
+                Vector3 aTangential = Vector3.Cross(alpha, rWorld);
+                Vector3 aCentripetal = Vector3.Cross(omega, Vector3.Cross(omega, rWorld));
+                Vector3 rawAccel = Vector3.ClampMagnitude(aCom + aTangential + aCentripetal, 28f);
+
+                // Gentle low-pass to filter single-step collision spikes while keeping drift whips immediate
+                fixedWorldPointAccel = Vector3.Lerp(fixedWorldPointAccel, rawAccel, 1f - Mathf.Exp(-16f * fdt));
+            }
+
+            prevFixedWorldVel = vel;
+            prevFixedAngVel = omega;
+            hasPrevFixedState = true;
+            fixedYawRateRad = Vector3.Dot(omega, transform.up);
+        }
+
         private void LateUpdate()
         {
             if (pendulumPivot == null) return;
             float dt = Mathf.Clamp(Time.deltaTime, 0.0005f, 0.05f);
 
-            Vector3 localAccel = Vector3.zero;
-            float yawRateRad = 0f;
+            // Transform true world gravity and inertial reaction (-a) into car local space:
+            //   g_eff = g_world - a_point
+            // - Forward acceleration (+aZ) -> gEffLocal.z < 0 (pulls tree BACKWARD toward cabin)
+            // - Braking (-aZ)              -> gEffLocal.z > 0 (swings tree FORWARD toward windshield)
+            // - Right turn (+aX)           -> gEffLocal.x < 0 (swings tree LEFT, outside the turn)
+            // - Left turn (-aX)            -> gEffLocal.x > 0 (swings tree RIGHT, outside the turn)
+            Vector3 gLocal = transform.InverseTransformDirection(Physics.gravity);
+            Vector3 aLocal = transform.InverseTransformDirection(fixedWorldPointAccel);
+            Vector3 gEffLocal = new Vector3(
+                gLocal.x - aLocal.x * lateralAccelScale,
+                gLocal.y - aLocal.y * 0.45f,
+                gLocal.z - aLocal.z * longitudinalAccelScale);
 
-            if (carRb != null)
+            float downMag = Mathf.Max(2.5f, -gEffLocal.y);
+
+            // Unity left-handed Euler(pitchDeg, 0, rollDeg) acting on hanging vector (0, -L, 0):
+            //   Rx(+pitch) * (0, -L, 0) = (0, -L*cos(pitch), -L*sin(pitch))  -> +pitch swings BACKWARD (-Z)!
+            //   Rz(+roll)  * (0, -L, 0) = (+L*sin(roll), -L*cos(roll), 0)    -> +roll swings RIGHT (+X)!
+            float eqPitchDeg = Mathf.Atan2(-gEffLocal.z, downMag) * Mathf.Rad2Deg;
+            float eqRollDeg  = Mathf.Atan2( gEffLocal.x, downMag) * Mathf.Rad2Deg;
+
+            // Subtle snowbank bump jitter when hitting deep snowbanks at speed
+            float bumpPitch = 0f;
+            float bumpRoll = 0f;
+            if (car != null && car.SnowbankImpactIntensity > 0.12f && car.SpeedKmh > 6f)
             {
-                Vector3 vel = carRb.linearVelocity;
-                if (hasPrevVel)
-                {
-                    Vector3 worldAccel = (vel - prevWorldVel) / dt;
-                    // Add centrifugal acceleration at mirror mount offset from CoM during fast drift spins
-                    Vector3 rWorld = pendulumPivot.position - carRb.worldCenterOfMass;
-                    Vector3 omega = carRb.angularVelocity;
-                    Vector3 centripetal = Vector3.Cross(omega, Vector3.Cross(omega, rWorld));
-                    Vector3 totalWorldAccel = Vector3.ClampMagnitude(worldAccel + centripetal, 35f);
-                    localAccel = transform.InverseTransformDirection(totalWorldAccel);
-                }
-                prevWorldVel = vel;
-                hasPrevVel = true;
-                yawRateRad = Vector3.Dot(carRb.angularVelocity, transform.up);
-            }
-
-            // Smooth noisy physics sub-steps while preserving snappy drift transition whips
-            float accelSmooth = 1f - Mathf.Exp(-14f * dt);
-            smoothedLocalAccel = Vector3.Lerp(smoothedLocalAccel, localAccel, accelSmooth);
-
-            // Subtle V8 idle tremor + lively snowbank bump jitter
-            float t = Time.time;
-            float idleTremor = Mathf.Sin(t * 7.3f) * 0.35f + Mathf.Sin(t * 13.1f) * 0.18f;
-            float bumpJitterX = 0f;
-            float bumpJitterZ = 0f;
-            if (car != null && car.SnowbankImpactIntensity > 0.1f && car.SpeedKmh > 5f)
-            {
+                float t = Time.time;
                 float s = car.SnowbankImpactIntensity;
-                bumpJitterX = (Mathf.PerlinNoise(t * 18f, 3.7f) - 0.5f) * 28f * s;
-                bumpJitterZ = (Mathf.PerlinNoise(7.1f, t * 18f) - 0.5f) * 20f * s;
+                bumpRoll  = (Mathf.PerlinNoise(t * 15f, 3.7f) - 0.5f) * 18f * s;
+                bumpPitch = (Mathf.PerlinNoise(7.1f, t * 15f) - 0.5f) * 12f * s;
             }
 
-            // Inertial swing targets:
-            // - Turning right (+aX) flings the hanging tree to the left (+Z roll in car local space -> bottom swings -X!)
-            // - Accelerating forward (+aZ) flings the bottom backward (-Z -> -X pitch in Unity left-handed coords!)
-            float driftCue = (car != null) ? Mathf.Clamp(car.DriftAngleDeg * 0.16f, -12f, 12f) : 0f;
-            float targetRoll = Mathf.Clamp(smoothedLocalAccel.x * lateralGain + driftCue + idleTremor + bumpJitterX, -maxRollDeg, maxRollDeg);
-            float targetPitch = Mathf.Clamp(-smoothedLocalAccel.z * longitudinalGain + bumpJitterZ, -maxPitchDeg, maxPitchDeg);
+            float targetPitch = Mathf.Clamp(eqPitchDeg + bumpPitch, -maxPitchForwardDeg, maxPitchBackDeg);
+            float targetRoll  = Mathf.Clamp(eqRollDeg  + bumpRoll,  -maxRollDeg, maxRollDeg);
 
-            // Spring-damper integration (semi-implicit Euler — rock solid & lively overshoot on transitions!)
+            // Smooth under-damped pendulum integration (natural overshoot & settle on drift flicks)
             float rollAcc = (targetRoll - rollDeg) * swingStiffness - rollVel * swingDamping;
             rollVel += rollAcc * dt;
             rollDeg = Mathf.Clamp(rollDeg + rollVel * dt, -maxRollDeg * 1.15f, maxRollDeg * 1.15f);
 
             float pitchAcc = (targetPitch - pitchDeg) * swingStiffness - pitchVel * swingDamping;
             pitchVel += pitchAcc * dt;
-            pitchDeg = Mathf.Clamp(pitchDeg + pitchVel * dt, -maxPitchDeg * 1.15f, maxPitchDeg * 1.15f);
+            pitchDeg = Mathf.Clamp(pitchDeg + pitchVel * dt, -maxPitchForwardDeg * 1.10f, maxPitchBackDeg * 1.15f);
 
-            // Elastic cord twist excited by sideways swing speed & car yaw rate
-            float twistExcitation = Mathf.Clamp(rollVel * 0.24f - yawRateRad * 26f, -140f, 140f);
+            // Subtle elastic cord twist excited by sideways swing motion & yaw rotation
+            float twistExcitation = Mathf.Clamp(-rollVel * 0.14f - fixedYawRateRad * 16f, -90f, 90f);
             float twistAcc = (-twistDeg) * twistStiffness + twistExcitation - twistVel * twistDamping;
             twistVel += twistAcc * dt;
-            twistDeg = Mathf.Clamp(twistDeg + twistVel * dt, -72f, 72f);
+            twistDeg = Mathf.Clamp(twistDeg + twistVel * dt, -48f, 48f);
 
             pendulumPivot.localRotation = Quaternion.Euler(pitchDeg, 0f, rollDeg);
             if (treeTwistTransform != null)
