@@ -79,6 +79,7 @@ namespace DriftGame.Vehicle
 
         private Rigidbody carRb;
         private BmwWindshieldSnowAndWipers windshieldWipers;
+        private BmwInteriorLighting interiorLighting;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -105,6 +106,14 @@ namespace DriftGame.Vehicle
                 windshieldWipers = gameObject.AddComponent<BmwWindshieldSnowAndWipers>();
                 windshieldWipers.car = car;
             }
+
+            // Auto-attach full BMW M5 F10 night interior illumination (buttons, climate LCD, classic amber cabin glow!)
+            interiorLighting = GetComponent<BmwInteriorLighting>();
+            if (interiorLighting == null)
+            {
+                interiorLighting = gameObject.AddComponent<BmwInteriorLighting>();
+            }
+            interiorLighting.InitializeInteriorLighting();
 
             CollectNoMotionCockpitRenderers();
             EnsureCockpitGaugeEmission();
@@ -208,6 +217,9 @@ namespace DriftGame.Vehicle
                         wRends[i].motionVectorGenerationMode = mode;
                 }
             }
+
+            if (interiorLighting != null && interiorLighting.ClimateLcdRenderer != null)
+                interiorLighting.ClimateLcdRenderer.motionVectorGenerationMode = mode;
         }
 
         private void LateUpdate()

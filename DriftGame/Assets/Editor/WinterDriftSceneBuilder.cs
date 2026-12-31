@@ -1044,14 +1044,19 @@ namespace DriftGame.Editor
             // Subtle overhead cabin ambient warmth (placed away from glossy gauge glass to avoid specular glare!)
             var dashGlowGo = new GameObject("CockpitCabinAmbientGlow");
             dashGlowGo.transform.SetParent(carRoot.transform, false);
-            dashGlowGo.transform.localPosition = new Vector3(-0.05f, 1.18f, -0.05f);
+            dashGlowGo.transform.localPosition = new Vector3(-0.02f, steerLocal.y + 0.30f, steerLocal.z - 0.24f);
             var dashGlow = dashGlowGo.AddComponent<Light>();
             dashGlow.type = LightType.Point;
-            dashGlow.color = new Color(1.0f, 0.48f, 0.18f);
-            dashGlow.intensity = 0.07f;
-            dashGlow.range = 1.15f;
+            dashGlow.color = new Color(1.0f, 0.36f, 0.05f);
+            dashGlow.intensity = 0.22f;
+            dashGlow.range = 1.08f;
             dashGlow.shadows = LightShadows.None;
             dashGlowGo.AddComponent<UniversalAdditionalLightData>();
+
+            // Full BMW M5 F10 night interior lighting (backlit buttons, climate LCD, classic amber cabin ambient rig)
+            var interiorLightCtrl = carRoot.AddComponent<BmwInteriorLighting>();
+            interiorLightCtrl.interiorColorAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0.png");
+            interiorLightCtrl.interiorAlphaMask = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0_a.png");
 
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
@@ -1115,7 +1120,9 @@ namespace DriftGame.Editor
             rightMirrorRenderer = null;
 
             Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+            Shader interiorButtonsShader = Shader.Find("DriftGame/BmwInteriorButtons");
             Texture2D interiorTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0.png");
+            Texture2D interiorAlphaTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0_a.png");
             Texture2D lightsTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/lights_lod0.png");
             Texture2D bodyTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/nodamage_lod0.png");
             Texture2D wheelTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/wheel_lod0.png");
@@ -1153,6 +1160,18 @@ namespace DriftGame.Editor
             bumperReflectorMat.SetColor("_BaseColor", new Color(0.24f, 0.008f, 0.006f, 1f));
             bumperReflectorMat.SetFloat("_Smoothness", 0.90f);
             CreateOrReplaceAsset(bumperReflectorMat, $"{CarMaterialsFolder}/BMW_bumper_reflector_red.mat");
+
+            // 5) Dedicated non-glowing seat headrest emblem material (separated from backlit cockpit buttons!)
+            Material seatEmblemMat = null;
+            if (interiorButtonsShader != null)
+            {
+                seatEmblemMat = new Material(interiorButtonsShader) { name = "BMW_seat_emblem" };
+                if (interiorTex != null) seatEmblemMat.SetTexture("_BaseMap", interiorTex);
+                if (interiorAlphaTex != null) seatEmblemMat.SetTexture("_MaskMap", interiorAlphaTex);
+                seatEmblemMat.SetFloat("_BacklightIntensity", 0f);
+                seatEmblemMat.SetFloat("_IsSeatEmblem", 1f);
+                CreateOrReplaceAsset(seatEmblemMat, $"{CarMaterialsFolder}/BMW_seat_emblem.mat");
+            }
 
             var cache = new Dictionary<string, Material>();
 
@@ -1231,6 +1250,15 @@ namespace DriftGame.Editor
                     continue;
                 }
 
+                if (objName.Contains("seatl_badge") || objName.Contains("seatr_badge"))
+                {
+                    if (seatEmblemMat != null)
+                    {
+                        r.sharedMaterial = seatEmblemMat;
+                        continue;
+                    }
+                }
+
                 var mats = r.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
@@ -1238,7 +1266,7 @@ namespace DriftGame.Editor
                     if (!cache.TryGetValue(matKey, out Material upgraded))
                     {
                         upgraded = BuildSpecificBmwUrpMaterial(
-                            matKey, urpLit, interiorTex, assets.SharpGauges2K, lightsTex, bodyTex, wheelTex, tireTex, stitchNrm, underTex, frameTex, assets.LeatherMicroNormal);
+                            matKey, urpLit, interiorButtonsShader, interiorTex, interiorAlphaTex, assets.SharpGauges2K, lightsTex, bodyTex, wheelTex, tireTex, stitchNrm, underTex, frameTex, assets.LeatherMicroNormal);
                         CreateOrReplaceAsset(upgraded, $"{CarMaterialsFolder}/BMW_{SanitizeFileName(matKey)}.mat");
                         cache[matKey] = upgraded;
                     }
@@ -1251,7 +1279,9 @@ namespace DriftGame.Editor
         private static Material BuildSpecificBmwUrpMaterial(
             string key,
             Shader urpLit,
+            Shader interiorButtonsShader,
             Texture2D interiorTex,
+            Texture2D interiorAlphaTex,
             Texture2D sharpGauges2K,
             Texture2D lightsTex,
             Texture2D bodyTex,
@@ -1262,7 +1292,28 @@ namespace DriftGame.Editor
             Texture2D frameTex,
             Texture2D leatherMicroNrm)
         {
+            if (key.Contains("badge_cp") && interiorButtonsShader != null)
+            {
+                var btnMat = new Material(interiorButtonsShader) { name = $"BMW_{key}" };
+                if (interiorTex != null) btnMat.SetTexture("_BaseMap", interiorTex);
+                if (interiorAlphaTex != null) btnMat.SetTexture("_MaskMap", interiorAlphaTex);
+                btnMat.SetFloat("_BacklightIntensity", 1.15f);
+                btnMat.SetFloat("_IsSeatEmblem", 0f);
+                btnMat.SetFloat("_IsClimateLcd", 0f);
+                return btnMat;
+            }
+
             var mat = new Material(urpLit) { name = $"BMW_{key}" };
+
+            if (key.Contains("reflector_cp"))
+            {
+                // Glossy Piano-Black climate/audio/shifter panels + BMW steering wheel roundel & ///M badge
+                if (interiorTex != null) mat.SetTexture("_BaseMap", interiorTex);
+                mat.SetColor("_BaseColor", new Color(0.95f, 0.95f, 0.97f, 1f));
+                mat.SetFloat("_Metallic", 0.24f);
+                mat.SetFloat("_Smoothness", 0.88f);
+                return mat;
+            }
 
             if (key.Contains("window") || (key.Contains("glass") && !key.Contains("black_glass") && !key.Contains("red")))
             {
