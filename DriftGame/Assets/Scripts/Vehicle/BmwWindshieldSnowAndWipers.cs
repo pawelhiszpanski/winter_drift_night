@@ -41,7 +41,7 @@ namespace DriftGame.Vehicle
         private float[] flakeSeed;
 
         private Material frontGlassMat;
-        private Material sideGlassMat;
+        private readonly List<Material> sideGlassMats = new List<Material>(2);
         private Renderer[] wiperRenderers;
 
         // Real LHD BMW M5 F10 wiper geometry in normalized windshield UV [0..1] x [0..1]:
@@ -163,14 +163,14 @@ namespace DriftGame.Vehicle
 
             if (sideGlasses.Count > 0)
             {
-                sideGlassMat = new Material(snowGlassShader) { name = "BMW_SideWindowSnow_Mat" };
-                sideGlassMat.SetFloat(IsSideWindowId, 1f);
-                sideGlassMat.SetFloat(SideSnowAmountId, 0.36f);
                 foreach (var sg in sideGlasses)
                 {
-                    var instMat = new Material(sideGlassMat);
+                    var instMat = new Material(snowGlassShader) { name = $"BMW_SideWindowSnow_{sg.gameObject.name}" };
+                    instMat.SetFloat(IsSideWindowId, 1f);
+                    instMat.SetFloat(SideSnowAmountId, 0.52f);
                     ConfigureGlassObjectSpaceProjection(sg, instMat, isSideWindow: true);
                     sg.sharedMaterial = instMat;
+                    sideGlassMats.Add(instMat);
                 }
             }
         }
@@ -409,12 +409,20 @@ namespace DriftGame.Vehicle
             float snowbankBoost = car != null ? car.SnowbankImpactIntensity * (speedKmh > 10f ? 0.42f : 0f) : 0f;
             float driftSprayBoost = (car != null && car.IsDrifting) ? car.RearSlipIntensity * 0.06f : 0f;
 
-            // Update shader dynamic streak scrolling & speed factor
+            // Update shader dynamic streak scrolling & speed factor on BOTH windshield and side windows!
             streakScroll += dt * (0.15f + speedNorm * 1.45f);
             if (frontGlassMat != null)
             {
                 frontGlassMat.SetFloat(StreakOffsetId, streakScroll);
                 frontGlassMat.SetFloat(SpeedNormId, speedNorm);
+            }
+            for (int i = 0; i < sideGlassMats.Count; i++)
+            {
+                if (sideGlassMats[i] != null)
+                {
+                    sideGlassMats[i].SetFloat(StreakOffsetId, streakScroll);
+                    sideGlassMats[i].SetFloat(SpeedNormId, speedNorm);
+                }
             }
 
             // 1. Deposit falling blizzard snow onto windshield mask
@@ -590,7 +598,11 @@ namespace DriftGame.Vehicle
         {
             if (snowMaskTex != null) Destroy(snowMaskTex);
             if (frontGlassMat != null) Destroy(frontGlassMat);
-            if (sideGlassMat != null) Destroy(sideGlassMat);
+            for (int i = 0; i < sideGlassMats.Count; i++)
+            {
+                if (sideGlassMats[i] != null) Destroy(sideGlassMats[i]);
+            }
+            sideGlassMats.Clear();
         }
     }
 }

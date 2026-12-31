@@ -223,13 +223,14 @@ namespace DriftGame.Vehicle
             if (ps == null) return;
             var main = ps.main;
             main.maxParticles = 420;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 1.25f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.38f, 1.15f);
-            main.startColor = new Color(0.88f, 0.93f, 1.0f, 0.46f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.50f, 1.15f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.32f, 0.92f);
+            // Soft misty translucent powder (NOT bright solid white circles over the road!)
+            main.startColor = new Color(0.84f, 0.90f, 0.98f, 0.24f);
 
             var noise = ps.noise;
             noise.enabled = true;
-            noise.strength = 1.35f;
+            noise.strength = 1.45f;
             noise.frequency = 0.65f;
         }
 

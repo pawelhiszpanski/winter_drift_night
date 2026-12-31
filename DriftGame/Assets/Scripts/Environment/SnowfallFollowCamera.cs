@@ -43,14 +43,15 @@ namespace DriftGame.Environment
 
             var main = mainSnowPs.main;
             main.maxParticles = 2800;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(2.4f, 4.2f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(2.2f, 3.8f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(2.2f, 4.2f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.032f, 0.088f);
-            main.startColor = new Color(0.93f, 0.96f, 1.0f, 0.84f);
+            // Delicate, crisp winter snowflakes (no giant glowing bokeh balls intersecting the ground!)
+            main.startSize = new ParticleSystem.MinMaxCurve(0.016f, 0.044f);
+            main.startColor = new Color(0.90f, 0.94f, 1.0f, 0.68f);
             main.gravityModifier = 0.28f;
 
             var shape = mainSnowPs.shape;
-            shape.scale = new Vector3(26f, 8.5f, 28f);
+            shape.scale = new Vector3(26f, 8.0f, 28f);
 
             var vel = mainSnowPs.velocityOverLifetime;
             vel.enabled = true;
@@ -63,11 +64,21 @@ namespace DriftGame.Environment
             noise.scrollSpeed = 0.85f;
             noise.octaveCount = 2;
 
+            // Kill snowflakes cleanly the instant they land on the snow road (ZERO shiny half-circles clipping into the ground!)
+            var col = mainSnowPs.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.World;
+            col.mode = ParticleSystemCollisionMode.Collision3D;
+            col.quality = ParticleSystemCollisionQuality.Low;
+            col.collidesWith = 1; // Default layer (road & forest floor)
+            col.lifetimeLoss = 1.0f;
+            col.bounce = 0f;
+
             if (mainSnowRenderer != null)
             {
                 mainSnowRenderer.renderMode = ParticleSystemRenderMode.Stretch;
-                mainSnowRenderer.velocityScale = 0.022f;
-                mainSnowRenderer.lengthScale = 1.15f;
+                mainSnowRenderer.velocityScale = 0.020f;
+                mainSnowRenderer.lengthScale = 1.10f;
             }
         }
 
@@ -77,26 +88,26 @@ namespace DriftGame.Environment
 
             var closeGo = new GameObject("CloseWindshieldSnow_Blizzard");
             closeGo.transform.SetParent(transform, false);
-            closeGo.transform.localPosition = new Vector3(0f, -3.4f, 0f);
+            closeGo.transform.localPosition = new Vector3(0f, -3.2f, 0f);
 
             closeBlizzardPs = closeGo.AddComponent<ParticleSystem>();
             var main = closeBlizzardPs.main;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.loop = true;
             main.prewarm = true;
-            main.maxParticles = 950;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.9f, 1.85f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(1.8f, 3.8f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.038f, 0.095f);
-            main.startColor = new Color(0.95f, 0.98f, 1.0f, 0.86f);
+            main.maxParticles = 1000;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.85f, 1.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.8f, 3.6f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.018f, 0.048f);
+            main.startColor = new Color(0.92f, 0.96f, 1.0f, 0.70f);
             main.gravityModifier = 0.22f;
 
             var em = closeBlizzardPs.emission;
-            em.rateOverTime = 260f;
+            em.rateOverTime = 280f;
 
             var shape = closeBlizzardPs.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(11.5f, 4.8f, 13.5f);
+            shape.scale = new Vector3(11.5f, 4.5f, 13.5f);
             shape.rotation = new Vector3(90f, 0f, 0f);
 
             var vel = closeBlizzardPs.velocityOverLifetime;
@@ -110,11 +121,20 @@ namespace DriftGame.Environment
             noise.scrollSpeed = 1.15f;
             noise.octaveCount = 2;
 
+            var col = closeBlizzardPs.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.World;
+            col.mode = ParticleSystemCollisionMode.Collision3D;
+            col.quality = ParticleSystemCollisionQuality.Low;
+            col.collidesWith = 1;
+            col.lifetimeLoss = 1.0f;
+            col.bounce = 0f;
+
             closeBlizzardRenderer = closeGo.GetComponent<ParticleSystemRenderer>();
             closeBlizzardRenderer.sharedMaterial = mainSnowRenderer.sharedMaterial;
             closeBlizzardRenderer.renderMode = ParticleSystemRenderMode.Stretch;
-            closeBlizzardRenderer.velocityScale = 0.025f;
-            closeBlizzardRenderer.lengthScale = 1.18f;
+            closeBlizzardRenderer.velocityScale = 0.022f;
+            closeBlizzardRenderer.lengthScale = 1.12f;
             closeBlizzardRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
