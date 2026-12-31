@@ -24,6 +24,7 @@ namespace DriftGame.Vehicle
     {
         public BmwSnowDriftController car;
         public BmwCockpitController cockpit;
+        private BmwPowerWindows powerWindows;
 
         [Range(0f, 1.0f)]
         public float engineVolume = 0.44f;
@@ -81,9 +82,15 @@ namespace DriftGame.Vehicle
         private BiquadState popBpState;
         private float dcInL, dcOutL, dcInR, dcOutR;
 
-        // Speed-gated snow tire roost & snowbank plow filters
+        // Speed-gated snow tire roost & snowbank plow filters + open-window wind & power window motor
         private float snowLp1, snowLp2, snowHpIn, snowHpOut;
         private float crunchLp, crunchHpIn, crunchHpOut;
+        private float windLp1, windLp2;
+        private double windowMotorPhase;
+        private float windowMotorEnv;
+        private float windowThudEnv;
+        private double windowThudPhase;
+        private float prevStopThudPulse;
 
         // Cached biquad filter coefficients (refreshed every 64 samples)
         private BiquadCoeffs cSub, cBulgot, cBark, cLp1, cLp2, cPopBp;
@@ -100,6 +107,9 @@ namespace DriftGame.Vehicle
         private volatile int snapShiftCut;
         private volatile int snapExteriorCam;
         private volatile int snapIsDrifting;
+        private volatile float snapWindowOpen;
+        private volatile int snapWindowMotorDir;
+        private volatile float snapWindowStopPulse;
         private volatile int snapInitialized;
 
         private struct BiquadCoeffs
@@ -124,12 +134,13 @@ namespace DriftGame.Vehicle
         {
             if (car == null) car = GetComponent<BmwSnowDriftController>();
             if (cockpit == null) cockpit = GetComponent<BmwCockpitController>();
+            powerWindows = GetComponent<BmwPowerWindows>();
             sampleRate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : 48000.0;
 
             pipeL = new float[PipeBufSize];
             pipeR = new float[PipeBufSize];
             cPopBp = MakeBandPassBiquad(310f, 1.6f, (float)sampleRate);
-            UpdateFilterCoefficients(780f, 0f, false);
+            UpdateFilterCoefficients(780f, 0f, 0f);
             snapInitialized = 1;
 
             audioSource = GetComponent<AudioSource>();
@@ -156,6 +167,13 @@ namespace DriftGame.Vehicle
             snapShiftCut = car.IsShiftCutting ? 1 : 0;
             snapIsDrifting = car.IsDrifting ? 1 : 0;
             snapExteriorCam = (cockpit != null && cockpit.IsExteriorCamera) ? 1 : 0;
+            if (powerWindows == null) powerWindows = GetComponent<BmwPowerWindows>();
+            if (powerWindows != null)
+            {
+                snapWindowOpen = powerWindows.WindowOpenAmount;
+                snapWindowMotorDir = powerWindows.WindowMotorDirection;
+                snapWindowStopPulse = powerWindows.StopThudPulse;
+            }
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -173,8 +191,20 @@ namespace DriftGame.Vehicle
             bool shiftCut = snapShiftCut != 0;
             bool exterior = snapExteriorCam != 0;
             bool isDrifting = snapIsDrifting != 0;
+            float windowOpen = Mathf.Clamp01(snapWindowOpen);
+            int windowMotorDir = snapWindowMotorDir;
+            float windowStopPulse = snapWindowStopPulse;
+            // Opening the side windows in cockpit smoothly opens up the raw V8 exhaust & snow acoustics!
+            float acousticOpenness = exterior ? 1.0f : windowOpen * 0.78f;
             float engVol = engineVolume;
             float snwVol = snowVolume;
+
+            if (windowStopPulse > 0.5f && prevStopThudPulse <= 0.5f)
+            {
+                windowThudEnv = 1.0f;
+                windowThudPhase = 0.0;
+            }
+            prevStopThudPulse = windowStopPulse;
 
             // Trigger M-DCT upshift ignition-cut "BRAP!" on high-RPM upshifts
             if (shiftCut && !prevShiftCut && smoothRpm > 3600f)
@@ -183,13 +213,17 @@ namespace DriftGame.Vehicle
 
             // Strictly velocity-gated snowbank plow & snow tire roost (100% SILENT when stopped!)
             float bankMoveGate = Mathf.Clamp01((speedKmh - 2.5f) / 30f);
-            float bankCrunchGain = bankDepth * bankMoveGate * 0.42f * snwVol;
+            float bankCrunchGain = bankDepth * bankMoveGate * Mathf.Lerp(0.42f, 0.56f, acousticOpenness) * snwVol;
 
             float driftRoost = isDrifting ? tireSlip * Mathf.Clamp01((speedKmh - 6f) / 40f) : 0f;
             float spinRoost = (wheelSpin > 0.28f && speedKmh > 2.5f)
                 ? Mathf.Clamp01((wheelSpin - 0.28f) / 1.4f) * Mathf.Clamp01(speedKmh / 20f)
                 : 0f;
-            float tireSnowGain = Mathf.Clamp01(Mathf.Max(driftRoost, spinRoost * 0.60f)) * (exterior ? 0.38f : 0.24f) * snwVol;
+            float tireSnowGain = Mathf.Clamp01(Mathf.Max(driftRoost, spinRoost * 0.60f)) * Mathf.Lerp(0.24f, 0.40f, acousticOpenness) * snwVol;
+            // Gentle cold night wind rushing past an open side window above 22 km/h in cockpit view
+            float openWindowWindGain = (!exterior && windowOpen > 0.04f && speedKmh > 22f)
+                ? windowOpen * Mathf.Clamp01((speedKmh - 22f) / 110f) * 0.055f * snwVol
+                : 0f;
 
             // Physical exhaust pipe reflection taps scaled to actual sample rate (~4.6ms primary + ~8.5ms tailpipe)
             int tapL1 = Mathf.Clamp((int)(sampleRate * 0.00458), 32, PipeBufSize - 4);
@@ -218,7 +252,7 @@ namespace DriftGame.Vehicle
                 prevThrottleAudio = smoothThrottle;
 
                 if ((coeffUpdateCounter++ & 63) == 0)
-                    UpdateFilterCoefficients(smoothRpm, smoothLoad, exterior);
+                    UpdateFilterCoefficients(smoothRpm, smoothLoad, acousticOpenness);
 
                 // Organic cross-plane V8 cam lope at idle (distinct lumpy bulgot rhythm!)
                 float camLope = (1f - rpmNorm) * (1f - smoothThrottle) * 0.068f;
@@ -324,7 +358,7 @@ namespace DriftGame.Vehicle
                     popBoomPhase += (78f + popEnv * 40f) * (6.2831853f * invSrF);
                     float boom = Mathf.Sin(popBoomPhase) * popEnv;
                     float snap = popBpState.Process(NextNoise(), cPopBp) * popSnapEnv * 2.5f;
-                    popOut = (boom * 0.58f + snap * 0.82f) * (exterior ? 0.82f : 0.52f);
+                    popOut = (boom * 0.58f + snap * 0.82f) * Mathf.Lerp(0.52f, 0.82f, acousticOpenness);
                     popEnv *= 0.9942f;
                     popSnapEnv *= 0.985f;
                 }
@@ -351,7 +385,7 @@ namespace DriftGame.Vehicle
                 float cleanL = fL - dcInL + 0.997f * dcOutL; dcInL = fL; dcOutL = cleanL;
                 float cleanR = fR - dcInR + 0.997f * dcOutR; dcInR = fR; dcOutR = cleanR;
 
-                // 7) Speed-gated snow tire roost & snowbank crunch (guaranteed 0 when stopped!)
+                // 7) Speed-gated snow tire roost, snowbank crunch, open-window wind, and BMW electric window motor
                 float envSnow = 0f;
                 if (tireSnowGain > 0.001f || bankCrunchGain > 0.001f)
                 {
@@ -367,9 +401,37 @@ namespace DriftGame.Vehicle
                     envSnow = snowBp * tireSnowGain + crunchBp * bankCrunchGain;
                 }
 
-                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * (exterior ? 1.12f : 0.92f) * engVol;
-                float outL = TanhFast(cleanL * volContour + envSnow);
-                float outR = TanhFast(cleanR * volContour + envSnow);
+                if (openWindowWindGain > 0.0005f)
+                {
+                    windLp1 += 0.045f * (wn - windLp1);
+                    windLp2 += 0.025f * (windLp1 - windLp2);
+                    envSnow += (windLp1 - windLp2 * 0.45f) * openWindowWindGain;
+                }
+
+                // Subtle authentic BMW electric power-window motor hum while holding G/T + soft rubber-seal stop thud
+                float motorTarget = windowMotorDir != 0 ? 1f : 0f;
+                windowMotorEnv += (motorTarget - windowMotorEnv) * 0.0045f;
+                float windowFx = 0f;
+                if (windowMotorEnv > 0.002f)
+                {
+                    float motorHz = windowMotorDir < 0 ? 208f : 184f; // Slightly higher pitch raising against gravity
+                    windowMotorPhase += motorHz * (6.2831853 * invSr);
+                    if (windowMotorPhase > 6.2831853) windowMotorPhase -= 6.2831853;
+                    float mWave = Mathf.Sin((float)windowMotorPhase) * 0.60f
+                                + Mathf.Sin((float)(windowMotorPhase * 2.0)) * 0.28f
+                                + Mathf.Sin((float)(windowMotorPhase * 3.0)) * 0.12f;
+                    windowFx += (mWave + turbLp1 * 0.22f) * windowMotorEnv * 0.032f;
+                }
+                if (windowThudEnv > 0.002f)
+                {
+                    windowThudPhase += 68.0 * (6.2831853 * invSr);
+                    windowFx += Mathf.Sin((float)windowThudPhase) * windowThudEnv * 0.065f;
+                    windowThudEnv *= 0.9965f;
+                }
+
+                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * Mathf.Lerp(0.92f, 1.12f, acousticOpenness) * engVol;
+                float outL = TanhFast(cleanL * volContour + envSnow + windowFx);
+                float outR = TanhFast(cleanR * volContour + envSnow + windowFx);
 
                 if (channels >= 2)
                 {
@@ -397,7 +459,7 @@ namespace DriftGame.Vehicle
             return rise * tail + suction;
         }
 
-        private void UpdateFilterCoefficients(float rpm, float load, bool exterior)
+        private void UpdateFilterCoefficients(float rpm, float load, float openness)
         {
             float rpmNorm = Mathf.Clamp01((rpm - 750f) / 6450f);
             float sr = (float)sampleRate;
@@ -407,9 +469,9 @@ namespace DriftGame.Vehicle
             cBulgot = MakePeakBiquad(160f + rpmNorm * 70f, 1.25f, 7.0f + load * 3.0f, sr);
             cBark = MakePeakBiquad(340f + rpmNorm * 190f, 1.40f, 1.0f + load * 6.0f, sr);
 
-            // Steep 24 dB/oct low-pass keeps top end warm, thick, and zero-whistle in both Cockpit & Chase!
-            float baseCut = exterior ? 680f : 540f;
-            float lpCut = baseCut + load * (exterior ? 460f : 380f) + rpmNorm * (exterior ? 320f : 240f);
+            // Steep 24 dB/oct low-pass smoothly opens as side windows roll down or camera switches outside!
+            float baseCut = Mathf.Lerp(540f, 680f, openness);
+            float lpCut = baseCut + load * Mathf.Lerp(380f, 460f, openness) + rpmNorm * Mathf.Lerp(240f, 320f, openness);
             cLp1 = MakeLowPassBiquad(lpCut, 0.72f, sr);
             cLp2 = MakeLowPassBiquad(lpCut * 1.12f, 0.65f, sr);
         }

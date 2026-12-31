@@ -10,6 +10,7 @@ Shader "DriftGame/WindshieldSnowGlass"
         _GlassUpOS("Glass Up Axis OS (1/height)", Vector) = (0, 1, 0, 0)
         _IsSideWindow("Is Side Window (0=Front, 1=Side)", Float) = 0.0
         _SideSnowAmount("Side Window Snow Intensity", Range(0.0, 1.0)) = 0.50
+        _WindowOpenClip("Power Window Door Sill Clip V", Range(-0.05, 1.05)) = -0.05
         _StreakOffset("Wet Streak Scroll", Float) = 0.0
         _SpeedNorm("Car Speed Normalized", Range(0.0, 1.0)) = 0.0
         _HeadlightGlow("Forward Headlight Scatter", Range(0.0, 2.0)) = 0.65
@@ -56,6 +57,7 @@ Shader "DriftGame/WindshieldSnowGlass"
                 float4 _GlassUpOS;
                 float  _IsSideWindow;
                 half   _SideSnowAmount;
+                float  _WindowOpenClip;
                 float  _StreakOffset;
                 half   _SpeedNorm;
                 half   _HeadlightGlow;
@@ -162,6 +164,16 @@ Shader "DriftGame/WindshieldSnowGlass"
             {
                 float3 delta = i.positionOS - _GlassOriginOS.xyz;
                 float2 glassUV = saturate(float2(dot(delta, _GlassRightOS.xyz), dot(delta, _GlassUpOS.xyz)));
+
+                // Clean door-sill cutout when front side windows are rolled down into the door pocket [G/T]
+                half topGlassRim = 0.0h;
+                if (_IsSideWindow > 0.5)
+                {
+                    clip(glassUV.y - _WindowOpenClip);
+                    // Subtle polished tempered-glass top edge highlight visible as the window slides down/up!
+                    half isPartiallyOpen = (half)smoothstep(0.005, 0.03, _WindowOpenClip);
+                    topGlassRim = (half)smoothstep(0.976, 0.996, glassUV.y) * isPartiallyOpen;
+                }
 
                 half snowAccum;
                 half edgeFrost = 0.0h;
@@ -281,6 +293,14 @@ Shader "DriftGame/WindshieldSnowGlass"
                 half3 finalRGB = lerp(cleanGlassCol, snowAndWetCol, saturate(totalVis * 1.35h));
                 half maxSnowAlpha = (_IsSideWindow < 0.5) ? 0.84h : 0.70h;
                 half finalAlpha = saturate(lerp(cleanAlpha, maxSnowAlpha, totalVis));
+
+                // Subtle polished tempered-glass rim along the exposed top edge of a lowered side window
+                if (topGlassRim > 0.001h)
+                {
+                    half3 rimCol = half3(0.45h, 0.62h, 0.68h) * (0.55h + min(lightAccum, half3(1.5h, 1.5h, 1.5h)) * 0.55h);
+                    finalRGB = lerp(finalRGB, rimCol, topGlassRim * 0.85h);
+                    finalAlpha = max(finalAlpha, topGlassRim * 0.62h);
+                }
 
                 return half4(finalRGB, finalAlpha);
             }

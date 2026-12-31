@@ -1060,6 +1060,9 @@ namespace DriftGame.Editor
             var airFreshener = carRoot.AddComponent<BmwMirrorAirFreshener>();
             airFreshener.car = driftCtrl;
 
+            // Interactive hold [G]/[T] BMW power front side windows
+            carRoot.AddComponent<BmwPowerWindows>();
+
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
 

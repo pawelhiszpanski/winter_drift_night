@@ -396,6 +396,8 @@ namespace DriftGame.Vehicle
                 frontGlassMat.SetTexture(SnowMaskTexId, snowMaskTex);
         }
 
+        private WiperMode lastActiveMode = WiperMode.Intermittent;
+
         private void Update()
         {
             EnsureSnowMaskReady();
@@ -404,21 +406,45 @@ namespace DriftGame.Vehicle
                 WiperToastTimer = Mathf.Max(0f, WiperToastTimer - dt);
 
             var kb = Keyboard.current;
-            if (kb != null && kb.vKey.wasPressedThisFrame)
+            if (kb != null)
             {
-                currentMode = (WiperMode)(((int)currentMode + 1) % 4);
-                intermittentPauseTimer = 0.05f; // Immediate responsive sweep when toggling ON!
-                if (currentMode != WiperMode.Off && wiperDir == 0)
-                    wiperDir = 1;
-
-                WiperToastText = currentMode switch
+                // [B] Instant one-press Wipers OFF / ON toggle!
+                if (kb.bKey.wasPressedThisFrame)
                 {
-                    WiperMode.Intermittent => "WYCIERACZKI: PRZERYWANE (AUTO)",
-                    WiperMode.Low => "WYCIERACZKI: CIĄGŁE (WOLNE)",
-                    WiperMode.High => "WYCIERACZKI: SZYBKIE (ZAMIEĆ)",
-                    _ => "WYCIERACZKI: WYŁĄCZONE"
-                };
-                WiperToastTimer = 2.6f;
+                    if (currentMode != WiperMode.Off)
+                    {
+                        lastActiveMode = currentMode;
+                        currentMode = WiperMode.Off;
+                        WiperToastText = "WYCIERACZKI: WYŁĄCZONE (B — włącz / V — tryb)";
+                    }
+                    else
+                    {
+                        currentMode = lastActiveMode == WiperMode.Off ? WiperMode.Intermittent : lastActiveMode;
+                        intermittentPauseTimer = 0.05f;
+                        if (wiperDir == 0) wiperDir = 1;
+                        WiperToastText = GetModeToastText(currentMode);
+                    }
+                    WiperToastTimer = 2.6f;
+                }
+                // [V] Cycle wiper modes: Off -> Intermittent -> Low -> High -> Off
+                else if (kb.vKey.wasPressedThisFrame)
+                {
+                    currentMode = currentMode switch
+                    {
+                        WiperMode.Off => WiperMode.Intermittent,
+                        WiperMode.Intermittent => WiperMode.Low,
+                        WiperMode.Low => WiperMode.High,
+                        _ => WiperMode.Off
+                    };
+                    if (currentMode != WiperMode.Off)
+                    {
+                        lastActiveMode = currentMode;
+                        intermittentPauseTimer = 0.05f; // Immediate responsive sweep when toggling ON!
+                        if (wiperDir == 0) wiperDir = 1;
+                    }
+                    WiperToastText = GetModeToastText(currentMode);
+                    WiperToastTimer = 2.6f;
+                }
             }
 
             float speedKmh = car != null ? car.SpeedKmh : 0f;
@@ -477,6 +503,17 @@ namespace DriftGame.Vehicle
                 snowMaskTex.SetPixelData(maskBytes, 0);
                 snowMaskTex.Apply(false, false);
             }
+        }
+
+        private static string GetModeToastText(WiperMode mode)
+        {
+            return mode switch
+            {
+                WiperMode.Intermittent => "WYCIERACZKI: PRZERYWANE (AUTO)  [B — wyłącz]",
+                WiperMode.Low => "WYCIERACZKI: CIĄGŁE (WOLNE)  [B — wyłącz]",
+                WiperMode.High => "WYCIERACZKI: SZYBKIE (ZAMIEĆ)  [B — wyłącz]",
+                _ => "WYCIERACZKI: WYŁĄCZONE  [B/V — włącz]"
+            };
         }
 
         private void StepWiperMotor(float dt, float speedNorm, float snowbankBoost)

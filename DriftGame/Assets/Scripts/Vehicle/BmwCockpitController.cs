@@ -81,6 +81,7 @@ namespace DriftGame.Vehicle
         private BmwWindshieldSnowAndWipers windshieldWipers;
         private BmwInteriorLighting interiorLighting;
         private BmwMirrorAirFreshener mirrorAirFreshener;
+        private BmwPowerWindows powerWindows;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -124,6 +125,14 @@ namespace DriftGame.Vehicle
                 mirrorAirFreshener.car = car;
             }
             mirrorAirFreshener.InitializeAirFreshener();
+
+            // Auto-attach hold [G]/[T] interactive BMW power front side windows (slides cleanly into door beltline!)
+            powerWindows = GetComponent<BmwPowerWindows>();
+            if (powerWindows == null)
+            {
+                powerWindows = gameObject.AddComponent<BmwPowerWindows>();
+            }
+            powerWindows.InitializePowerWindows();
 
             // Upgrade all roadside streetlamps to natural misty atmospheric halos (removes streaky cones without rebuild!)
             DriftGame.Environment.StreetlampAtmosphereUpgrader.ApplyToSceneStreetlamps();

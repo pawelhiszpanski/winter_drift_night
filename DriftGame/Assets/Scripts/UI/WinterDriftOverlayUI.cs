@@ -43,6 +43,7 @@ namespace DriftGame.UI
 
         private Material cachedSkybox;
         private BmwWindshieldSnowAndWipers wipers;
+        private BmwPowerWindows powerWindows;
         private GUIStyle failureBoxStyle;
         private GUIStyle failureTitleStyle;
         private GUIStyle failureSubStyle;
@@ -53,7 +54,10 @@ namespace DriftGame.UI
         {
             cachedSkybox = RenderSettings.skybox;
             if (car != null)
+            {
                 wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
+                powerWindows = car.GetComponent<BmwPowerWindows>();
+            }
         }
 
         private void Update()
@@ -119,15 +123,17 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   V — Wycieraczki   |   LPM — Rozglądanie   |   M — Manual (Z/X)   |   C — Kamera   |   F1 — 12 Efektów",
+                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   V/B — Wycieraczki   |   T/G — Szyby   |   I — Wnętrze   |   LPM — Rozglądanie   |   M — Manual   |   C — Kamera   |   F1 — Efekty",
                     hintStyle);
                 GUI.color = prev;
             }
 
             if (wipers == null && car != null)
                 wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
+            if (powerWindows == null && car != null)
+                powerWindows = car.GetComponent<BmwPowerWindows>();
 
-            // Brief minimalist toast when toggling Auto/Manual (M) or Wipers (V)
+            // Brief minimalist toast when toggling Auto/Manual (M), Wipers (V/B), or Power Windows (T/G)
             string toastText = null;
             float toastTimer = 0f;
             if (car != null && car.ModeNotificationTimer > 0f)
@@ -139,6 +145,11 @@ namespace DriftGame.UI
             {
                 toastText = wipers.WiperToastText;
                 toastTimer = wipers.WiperToastTimer;
+            }
+            if (powerWindows != null && powerWindows.WindowToastTimer > toastTimer)
+            {
+                toastText = powerWindows.WindowToastText;
+                toastTimer = powerWindows.WindowToastTimer;
             }
 
             if (!string.IsNullOrEmpty(toastText) && toastTimer > 0f && (car == null || !car.IsFailedOffTrack))
