@@ -184,9 +184,9 @@ namespace DriftGame.Vehicle
                         if (m.HasProperty(BaseColorId))
                             m.SetColor(BaseColorId, new Color(0.95f, 0.95f, 0.97f, 1f));
                         if (m.HasProperty("_Metallic"))
-                            m.SetFloat("_Metallic", 0.24f);
+                            m.SetFloat("_Metallic", 0.20f);
                         if (m.HasProperty("_Smoothness"))
-                            m.SetFloat("_Smoothness", 0.88f);
+                            m.SetFloat("_Smoothness", 0.76f);
                     }
                 }
             }
@@ -340,63 +340,46 @@ namespace DriftGame.Vehicle
                 ? transform.InverseTransformPoint(cockpit.steeringWheelPivot.position)
                 : new Vector3(-0.398f, 0.89f, 0.28f);
 
-            // Authentic BMW F10 Classic Amber interior glow palette (warm orange-amber, zero glare)
-            Color waterfallAmber = new Color(1.00f, 0.36f, 0.050f);
-            Color consoleAmber   = new Color(1.00f, 0.28f, 0.028f);
-            Color footwellAmber  = new Color(1.00f, 0.25f, 0.022f);
-            Color doorAmber      = new Color(1.00f, 0.30f, 0.032f);
+            // Authentic BMW F10 Classic Amber interior glow palette:
+            // Kept well-distanced from chrome/glossy trim so GGX specular NEVER blooms into bright orange sun-spots!
+            Color waterfallAmber = new Color(1.00f, 0.38f, 0.085f);
+            Color footwellAmber  = new Color(1.00f, 0.28f, 0.030f);
 
-            // 1. Upgrade existing overhead BMW "Waterfall" ambient LED light
-            Transform existingGlow = transform.Find("CockpitCabinAmbientGlow");
-            Light waterfall = existingGlow != null ? existingGlow.GetComponent<Light>() : null;
-            if (waterfall == null)
-            {
-                waterfall = CreateCabinPointLight("CockpitCabinAmbientGlow",
-                    new Vector3(-0.02f, steerLocal.y + 0.30f, steerLocal.z - 0.24f),
-                    waterfallAmber, 0.22f, 1.08f);
-            }
-            else
-            {
-                waterfall.transform.localPosition = new Vector3(-0.02f, steerLocal.y + 0.30f, steerLocal.z - 0.24f);
-                waterfall.color = waterfallAmber;
-                waterfall.intensity = 0.22f;
-                waterfall.range = 1.08f;
-                waterfall.shadows = LightShadows.None;
-            }
-            RegisterAmbientLight(waterfall, 0.22f);
+            // Disable any legacy close-range console/door point lights that sat within 6-10cm of chrome strips
+            DisableLegacyPointLight("CockpitConsoleAmberGlow");
+            DisableLegacyPointLight("CockpitDoorAmber_L");
+            DisableLegacyPointLight("CockpitDoorAmber_R");
 
-            // 2. Center console climate + M-DCT shifter warm spill
-            RegisterAmbientLight(
-                GetOrCreateCabinPointLight("CockpitConsoleAmberGlow",
-                    new Vector3(0.01f, steerLocal.y - 0.14f, steerLocal.z + 0.02f),
-                    consoleAmber, 0.11f, 0.62f),
-                0.11f);
+            // 1. Soft, high-mounted overhead BMW "Waterfall" ambient LED (far from chrome/shifter -> ZERO glare hotspots!)
+            Vector3 waterfallPos = new Vector3(0.00f, steerLocal.y + 0.35f, steerLocal.z - 0.34f);
+            Light waterfall = GetOrCreateCabinPointLight(
+                "CockpitCabinAmbientGlow", waterfallPos, waterfallAmber, 0.075f, 1.30f);
+            RegisterAmbientLight(waterfall, 0.075f);
 
-            // 3. Driver & Passenger footwell BMW ambient LEDs
+            // 2. Low recessed Driver & Passenger footwell BMW ambient LEDs (tucked under dash, cannot hit chrome trim)
             RegisterAmbientLight(
                 GetOrCreateCabinPointLight("CockpitFootwellAmber_L",
-                    new Vector3(-0.38f, steerLocal.y - 0.44f, steerLocal.z + 0.18f),
-                    footwellAmber, 0.18f, 0.72f),
-                0.18f);
+                    new Vector3(-0.40f, steerLocal.y - 0.50f, steerLocal.z + 0.24f),
+                    footwellAmber, 0.085f, 0.58f),
+                0.085f);
 
             RegisterAmbientLight(
                 GetOrCreateCabinPointLight("CockpitFootwellAmber_R",
-                    new Vector3(0.38f, steerLocal.y - 0.44f, steerLocal.z + 0.18f),
-                    footwellAmber, 0.16f, 0.72f),
-                0.16f);
+                    new Vector3(0.40f, steerLocal.y - 0.50f, steerLocal.z + 0.24f),
+                    footwellAmber, 0.075f, 0.58f),
+                0.075f);
+        }
 
-            // 4. Left & Right door panel soft ambient light-guide glow
-            RegisterAmbientLight(
-                GetOrCreateCabinPointLight("CockpitDoorAmber_L",
-                    new Vector3(-0.62f, steerLocal.y - 0.08f, steerLocal.z - 0.12f),
-                    doorAmber, 0.095f, 0.56f),
-                0.095f);
-
-            RegisterAmbientLight(
-                GetOrCreateCabinPointLight("CockpitDoorAmber_R",
-                    new Vector3(0.62f, steerLocal.y - 0.08f, steerLocal.z - 0.12f),
-                    doorAmber, 0.095f, 0.56f),
-                0.095f);
+        private void DisableLegacyPointLight(string childName)
+        {
+            Transform t = transform.Find(childName);
+            if (t == null) return;
+            var l = t.GetComponent<Light>();
+            if (l != null)
+            {
+                l.intensity = 0f;
+                l.enabled = false;
+            }
         }
 
         private Light GetOrCreateCabinPointLight(string childName, Vector3 localPos, Color color, float intensity, float range)

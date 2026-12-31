@@ -1041,15 +1041,15 @@ namespace DriftGame.Editor
             mainCamData.antialiasing = AntialiasingMode.None;
             cockpitCtrl.mainCamera = mainCam;
 
-            // Subtle overhead cabin ambient warmth (placed away from glossy gauge glass to avoid specular glare!)
+            // Subtle overhead cabin ambient warmth (high & well-distanced from chrome trim so zero specular glare spots!)
             var dashGlowGo = new GameObject("CockpitCabinAmbientGlow");
             dashGlowGo.transform.SetParent(carRoot.transform, false);
-            dashGlowGo.transform.localPosition = new Vector3(-0.02f, steerLocal.y + 0.30f, steerLocal.z - 0.24f);
+            dashGlowGo.transform.localPosition = new Vector3(0.00f, steerLocal.y + 0.35f, steerLocal.z - 0.34f);
             var dashGlow = dashGlowGo.AddComponent<Light>();
             dashGlow.type = LightType.Point;
-            dashGlow.color = new Color(1.0f, 0.36f, 0.05f);
-            dashGlow.intensity = 0.22f;
-            dashGlow.range = 1.08f;
+            dashGlow.color = new Color(1.0f, 0.38f, 0.085f);
+            dashGlow.intensity = 0.075f;
+            dashGlow.range = 1.30f;
             dashGlow.shadows = LightShadows.None;
             dashGlowGo.AddComponent<UniversalAdditionalLightData>();
 
@@ -1310,8 +1310,8 @@ namespace DriftGame.Editor
                 // Glossy Piano-Black climate/audio/shifter panels + BMW steering wheel roundel & ///M badge
                 if (interiorTex != null) mat.SetTexture("_BaseMap", interiorTex);
                 mat.SetColor("_BaseColor", new Color(0.95f, 0.95f, 0.97f, 1f));
-                mat.SetFloat("_Metallic", 0.24f);
-                mat.SetFloat("_Smoothness", 0.88f);
+                mat.SetFloat("_Metallic", 0.20f);
+                mat.SetFloat("_Smoothness", 0.76f);
                 return mat;
             }
 
