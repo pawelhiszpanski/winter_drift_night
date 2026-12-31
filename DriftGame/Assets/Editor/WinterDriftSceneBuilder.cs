@@ -1058,6 +1058,10 @@ namespace DriftGame.Editor
             interiorLightCtrl.interiorColorAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0.png");
             interiorLightCtrl.interiorAlphaMask = AssetDatabase.LoadAssetAtPath<Texture2D>($"{BmwTexFolder}/interior_lod0_a.png");
 
+            // Physically swinging 3D pine-tree air freshener hanging under interior rear-view mirror
+            var airFreshener = carRoot.AddComponent<BmwMirrorAirFreshener>();
+            airFreshener.car = driftCtrl;
+
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
 
@@ -1173,6 +1177,16 @@ namespace DriftGame.Editor
                 CreateOrReplaceAsset(seatEmblemMat, $"{CarMaterialsFolder}/BMW_seat_emblem.mat");
             }
 
+            // 6) Dedicated glare-free satin material for the curved BMW steering wheel roundel & ///M spoke badge
+            var steeringRoundelMat = new Material(urpLit) { name = "BMW_steering_roundel" };
+            if (interiorTex != null) steeringRoundelMat.SetTexture("_BaseMap", interiorTex);
+            steeringRoundelMat.SetColor("_BaseColor", new Color(0.92f, 0.92f, 0.95f, 1f));
+            steeringRoundelMat.SetFloat("_Metallic", 0.12f);
+            steeringRoundelMat.SetFloat("_Smoothness", 0.36f);
+            steeringRoundelMat.SetFloat("_SpecularHighlights", 0f);
+            steeringRoundelMat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            CreateOrReplaceAsset(steeringRoundelMat, $"{CarMaterialsFolder}/BMW_steering_roundel.mat");
+
             var cache = new Dictionary<string, Material>();
 
             foreach (var r in bmwInstance.GetComponentsInChildren<Renderer>(true))
@@ -1257,6 +1271,11 @@ namespace DriftGame.Editor
                         r.sharedMaterial = seatEmblemMat;
                         continue;
                     }
+                }
+                if (objName.Contains("steering_wheel_reflector"))
+                {
+                    r.sharedMaterial = steeringRoundelMat;
+                    continue;
                 }
 
                 var mats = r.sharedMaterials;

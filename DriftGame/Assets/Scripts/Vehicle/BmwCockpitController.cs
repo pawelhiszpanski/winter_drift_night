@@ -80,6 +80,7 @@ namespace DriftGame.Vehicle
         private Rigidbody carRb;
         private BmwWindshieldSnowAndWipers windshieldWipers;
         private BmwInteriorLighting interiorLighting;
+        private BmwMirrorAirFreshener mirrorAirFreshener;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -114,6 +115,15 @@ namespace DriftGame.Vehicle
                 interiorLighting = gameObject.AddComponent<BmwInteriorLighting>();
             }
             interiorLighting.InitializeInteriorLighting();
+
+            // Auto-attach physically swinging 3D pine-tree air freshener under rear-view mirror (RAVE34 style!)
+            mirrorAirFreshener = GetComponent<BmwMirrorAirFreshener>();
+            if (mirrorAirFreshener == null)
+            {
+                mirrorAirFreshener = gameObject.AddComponent<BmwMirrorAirFreshener>();
+                mirrorAirFreshener.car = car;
+            }
+            mirrorAirFreshener.InitializeAirFreshener();
 
             CollectNoMotionCockpitRenderers();
             EnsureCockpitGaugeEmission();
@@ -220,6 +230,16 @@ namespace DriftGame.Vehicle
 
             if (interiorLighting != null && interiorLighting.ClimateLcdRenderer != null)
                 interiorLighting.ClimateLcdRenderer.motionVectorGenerationMode = mode;
+
+            if (mirrorAirFreshener != null && mirrorAirFreshener.Renderers != null)
+            {
+                var afRends = mirrorAirFreshener.Renderers;
+                for (int i = 0; i < afRends.Length; i++)
+                {
+                    if (afRends[i] != null)
+                        afRends[i].motionVectorGenerationMode = mode;
+                }
+            }
         }
 
         private void LateUpdate()

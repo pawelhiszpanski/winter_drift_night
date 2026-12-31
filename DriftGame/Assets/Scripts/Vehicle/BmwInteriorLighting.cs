@@ -39,6 +39,7 @@ namespace DriftGame.Vehicle
 
         private Material backlitButtonsMat;
         private Material seatEmblemMat;
+        private Material steeringRoundelMat;
         private Material climateLcdMat;
         private Texture2D climateLcdTex;
         private Renderer climateLcdRenderer;
@@ -62,6 +63,7 @@ namespace DriftGame.Vehicle
         {
             if (climateLcdTex != null) Destroy(climateLcdTex);
             if (climateLcdMat != null) Destroy(climateLcdMat);
+            if (steeringRoundelMat != null) Destroy(steeringRoundelMat);
             if (seatEmblemMat != null) Destroy(seatEmblemMat);
             if (backlitButtonsMat != null) Destroy(backlitButtonsMat);
         }
@@ -171,8 +173,31 @@ namespace DriftGame.Vehicle
                     continue;
                 }
 
-                // 3. Upgrade glossy Piano-Black console panels & BMW steering wheel roundel (reflector_cp)
-                if (n.Contains("interior_reflector") || n.Contains("steering_wheel_reflector"))
+                // 3. Dedicated glare-free satin material for the curved BMW steering wheel roundel & ///M spoke badge
+                //    (disables point-light specular spikes so letters like 'W' never light up as an orange hotspot!)
+                if (n.Contains("steering_wheel_reflector"))
+                {
+                    Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+                    if (urpLit != null)
+                    {
+                        if (steeringRoundelMat == null)
+                        {
+                            steeringRoundelMat = new Material(urpLit) { name = "BMW_SteeringRoundel_Runtime" };
+                            if (interiorColorAtlas != null) steeringRoundelMat.SetTexture(BaseMapId, interiorColorAtlas);
+                            steeringRoundelMat.SetColor(BaseColorId, new Color(0.92f, 0.92f, 0.95f, 1f));
+                            steeringRoundelMat.SetFloat("_Metallic", 0.12f);
+                            steeringRoundelMat.SetFloat("_Smoothness", 0.36f);
+                            steeringRoundelMat.SetFloat("_SpecularHighlights", 0f);
+                            steeringRoundelMat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                            steeringRoundelMat.SetShaderPassEnabled("MotionVectors", true);
+                        }
+                        r.sharedMaterial = steeringRoundelMat;
+                    }
+                    continue;
+                }
+
+                // 4. Upgrade glossy Piano-Black console panels (interior_reflector)
+                if (n.Contains("interior_reflector"))
                 {
                     var mats = r.sharedMaterials;
                     for (int i = 0; i < mats.Length; i++)
