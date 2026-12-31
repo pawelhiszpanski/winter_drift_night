@@ -25,14 +25,17 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _DepthFade: 2.2
-    - _FresnelPower: 1.9
-    - _Intensity: 0.95
-    - _NearCameraFade: 2
-    - _NoiseScale: 0.28
-    - _NoiseStrength: 0.38
+    - _BillboardHalo: 1
+    - _CullMode: 0
+    - _DepthFade: 2.6
+    - _FresnelPower: 2.6
+    - _Intensity: 0.92
+    - _NearCameraFade: 2.4
+    - _NoiseScale: 0.22
+    - _NoiseStrength: 0.24
     m_Colors:
-    - _BeamColor: {r: 1.25, g: 0.96, b: 0.64, a: 0.16}
-    - _WindVelocity: {r: 0.6, g: -0.35, b: 0.8, a: 0}
+    - _BeamColor: {r: 1.18, g: 0.86, b: 0.52, a: 0.34}
+    - _HaloSize: {r: 8.8, g: 9.8, b: 0, a: 0}
+    - _WindVelocity: {r: 0.45, g: -0.35, b: 0.55, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -125,6 +125,9 @@ namespace DriftGame.Vehicle
             }
             mirrorAirFreshener.InitializeAirFreshener();
 
+            // Upgrade all roadside streetlamps to natural misty atmospheric halos (removes streaky cones without rebuild!)
+            DriftGame.Environment.StreetlampAtmosphereUpgrader.ApplyToSceneStreetlamps();
+
             CollectNoMotionCockpitRenderers();
             EnsureCockpitGaugeEmission();
             ApplyMotionVectorModesForCamera(force: true);

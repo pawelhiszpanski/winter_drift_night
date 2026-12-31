@@ -402,8 +402,10 @@ namespace DriftGame.Editor
             barkMat.enableInstancing = true;
             CreateOrReplaceAsset(barkMat, $"{GeneratedFolder}/PineBark_PBR.mat");
 
-            // Volumetric Headlight & Streetlamp Beam Materials
+            // Volumetric Headlight Cone & Natural Atmospheric Streetlamp Mist Halo Materials
             var volHeadMat = new Material(volBeamShader) { name = "VolumetricHeadlight" };
+            volHeadMat.SetFloat("_BillboardHalo", 0f);
+            volHeadMat.SetFloat("_CullMode", 2f);
             volHeadMat.SetColor("_BeamColor", new Color(0.95f, 1.12f, 1.45f, 0.20f));
             volHeadMat.SetFloat("_Intensity", 1.05f);
             volHeadMat.SetFloat("_FresnelPower", 2.1f);
@@ -412,11 +414,7 @@ namespace DriftGame.Editor
             CreateOrReplaceAsset(volHeadMat, $"{GeneratedFolder}/VolumetricHeadlight.mat");
 
             var volLampMat = new Material(volBeamShader) { name = "VolumetricStreetlamp" };
-            volLampMat.SetColor("_BeamColor", new Color(1.25f, 0.96f, 0.64f, 0.16f));
-            volLampMat.SetFloat("_Intensity", 0.95f);
-            volLampMat.SetFloat("_FresnelPower", 1.9f);
-            volLampMat.SetFloat("_DepthFade", 2.2f);
-            volLampMat.SetFloat("_NearCameraFade", 2.0f);
+            DriftGame.Environment.StreetlampAtmosphereUpgrader.ConfigureStreetlampHaloMaterial(volLampMat);
             volLampMat.enableInstancing = true;
             CreateOrReplaceAsset(volLampMat, $"{GeneratedFolder}/VolumetricStreetlamp.mat");
 
@@ -750,28 +748,28 @@ namespace DriftGame.Editor
                 head.transform.localScale = new Vector3(0.34f, 0.08f, 0.54f);
                 head.GetComponent<MeshRenderer>().sharedMaterial = assets.LampBulbEmissiveMat;
 
-                // Warm winter streetlamp Spot Light lighting the widened road nicely
+                // Warm winter streetlamp Spot Light with wide soft falloff across snowy road & trees
                 var spotGo = new GameObject("StreetlampSpotLight");
                 spotGo.transform.SetParent(lampRoot.transform, false);
                 spotGo.transform.localPosition = new Vector3(0f, 6.50f, 2.35f);
                 spotGo.transform.localRotation = Quaternion.Euler(78f, 0f, 0f);
                 var spot = spotGo.AddComponent<Light>();
                 spot.type = LightType.Spot;
-                spot.color = new Color(1.0f, 0.80f, 0.56f);
-                spot.intensity = 76f;
-                spot.range = 25f;
-                spot.spotAngle = 98f;
-                spot.innerSpotAngle = 48f;
+                spot.color = new Color(1.0f, 0.78f, 0.50f);
+                spot.intensity = 66f;
+                spot.range = 28f;
+                spot.spotAngle = 122f;
+                spot.innerSpotAngle = 26f;
                 spot.shadows = LightShadows.None; // Keeps FPS locked at 60 while headlights & moon cast soft shadows!
                 spotGo.AddComponent<UniversalAdditionalLightData>();
 
-                // Volumetric Streetlamp Fog Cone [Requirement #10]
-                var coneGo = new GameObject("StreetlampVolumetricCone");
+                // Natural Mie-scattering atmospheric mist halo (billboard quad, zero cone stripes!)
+                var coneGo = new GameObject("StreetlampMistHalo");
                 coneGo.transform.SetParent(spotGo.transform, false);
                 coneGo.transform.localPosition = Vector3.zero;
                 coneGo.transform.localRotation = Quaternion.identity;
-                coneGo.transform.localScale = new Vector3(1.22f, 1.22f, 0.38f);
-                coneGo.AddComponent<MeshFilter>().sharedMesh = assets.VolumetricConeMesh;
+                coneGo.transform.localScale = Vector3.one;
+                coneGo.AddComponent<MeshFilter>().sharedMesh = DriftGame.Environment.StreetlampAtmosphereUpgrader.GetOrCreateHaloQuadMesh();
                 var coneMr = coneGo.AddComponent<MeshRenderer>();
                 coneMr.sharedMaterial = assets.VolumetricLampMat;
                 coneMr.shadowCastingMode = ShadowCastingMode.Off;

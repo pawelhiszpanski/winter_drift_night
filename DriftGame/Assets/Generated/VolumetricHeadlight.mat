@@ -25,6 +25,8 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _BillboardHalo: 0
+    - _CullMode: 2
     - _DepthFade: 1.6
     - _FresnelPower: 2.1
     - _Intensity: 1.05

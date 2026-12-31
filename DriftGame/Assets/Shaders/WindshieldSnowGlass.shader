@@ -166,18 +166,38 @@ Shader "DriftGame/WindshieldSnowGlass"
                 half snowAccum;
                 half edgeFrost = 0.0h;
                 half wiperFilmSheen = 0.0h;
+                half heavySnowCrust = 0.0h;
                 if (_IsSideWindow < 0.5)
                 {
                     // Front windshield: live 256x128 wiper-cleared R8 mask
                     snowAccum = SAMPLE_TEXTURE2D(_SnowMaskTex, sampler_SnowMaskTex, glassUV).r;
 
-                    // Soft cozy frosted snow border in unwiped upper corners
-                    float2 centered = abs(glassUV - float2(0.5, 0.42)) * 2.0;
-                    half cornerDist = saturate(length(max(centered - float2(0.72, 0.62), 0.0)) * 1.9);
-                    edgeFrost = cornerDist * saturate(snowAccum * 1.25h) * 0.34h;
+                    // Characteristic thick frosty snow buildup in unwiped areas (upper corners, top-center V-triangle
+                    // behind the rear-view mirror, left A-pillar margin, and pushed wiper arc ridge!)
+                    // Organic noise breaks up the snow layer so it looks like real granular winter snow & slush,
+                    // while the wiped center arcs stay crystal-clear!
+                    float2 cluP = glassUV * float2(38.0, 18.0);
+                    half snowClump = (half)(Hash21(floor(cluP)) * 0.45 + Hash21(floor(cluP * 2.3 + 5.7)) * 0.55);
+                    float2 smoothP = glassUV * float2(18.0, 9.0);
+                    float2 fP = frac(smoothP); fP = fP * fP * (3.0 - 2.0 * fP);
+                    float2 cP = floor(smoothP);
+                    half n00 = (half)Hash21(cP);
+                    half n10 = (half)Hash21(cP + float2(1, 0));
+                    half n01 = (half)Hash21(cP + float2(0, 1));
+                    half n11 = (half)Hash21(cP + float2(1, 1));
+                    half organicSnow = lerp(lerp(n00, n10, (half)fP.x), lerp(n01, n11, (half)fP.x), (half)fP.y);
 
-                    // Very subtle wet-glass micro-film left behind fresh wiper pass
-                    wiperFilmSheen = saturate(snowAccum * 2.2h) * (1.0h - saturate(snowAccum * 1.5h)) * 0.08h;
+                    heavySnowCrust = smoothstep(0.40h, 0.86h, snowAccum + (organicSnow - 0.45h) * 0.24h)
+                                   * (0.68h + organicSnow * 0.32h + snowClump * 0.14h);
+                    heavySnowCrust = saturate(heavySnowCrust);
+
+                    // Soft cozy frost enhancement along outer windshield borders & unwiped corners
+                    float2 centered = abs(glassUV - float2(0.5, 0.40)) * 2.0;
+                    half cornerDist = saturate(length(max(centered - float2(0.66, 0.54), 0.0)) * 1.75);
+                    edgeFrost = cornerDist * smoothstep(0.32h, 0.78h, snowAccum) * 0.46h;
+
+                    // Very subtle wet-glass micro-film right along the wiper edge transition
+                    wiperFilmSheen = smoothstep(0.18h, 0.46h, snowAccum) * (1.0h - smoothstep(0.46h, 0.76h, snowAccum)) * 0.14h;
                 }
                 else
                 {
@@ -221,10 +241,10 @@ Shader "DriftGame/WindshieldSnowGlass"
                 half fresnel = pow(saturate(1.0h - abs(dot(nWS, viewDirWS))), 3.4h);
 
                 Light mainLight = GetMainLight();
-                half3 ambientCol = half3(0.09h, 0.13h, 0.20h) + mainLight.color * 0.30h;
-                half3 headlightCol = half3(0.38h, 0.45h, 0.58h) * _HeadlightGlow;
+                half3 ambientCol = half3(0.14h, 0.19h, 0.28h) + mainLight.color * 0.36h;
+                half3 headlightCol = half3(0.42h, 0.50h, 0.64h) * _HeadlightGlow;
                 half3 lightAccum = ambientCol + headlightCol;
-                half3 specLightAccum = mainLight.color * 0.55h + headlightCol * 0.85h;
+                half3 specLightAccum = mainLight.color * 0.58h + headlightCol * 0.88h;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 InputData inputData = (InputData)0;
@@ -250,16 +270,17 @@ Shader "DriftGame/WindshieldSnowGlass"
 
                 half3 crystalCol = _SnowColor.rgb * min(lightAccum, half3(2.1h, 1.95h, 1.85h));
 
-                half frostHaze = saturate((snowAccum - 0.34h) * 0.58h) * 0.22h + edgeFrost + wiperFilmSheen;
+                half frostHaze = saturate(heavySnowCrust * 0.72h + edgeFrost + wiperFilmSheen);
                 half wetWeight = saturate(dropMask * 0.72h + dropSpec * 0.55h);
-                half totalVis = saturate(wetWeight * 0.78h + crystalMask * 0.88h + frostHaze);
+                half totalVis = saturate(wetWeight * 0.74h + crystalMask * 0.88h + frostHaze);
 
                 half3 cleanGlassCol = _GlassTint.rgb * (0.30h + fresnel * 0.90h) * (lightAccum * 0.50h + 0.14h);
                 half cleanAlpha = saturate(_GlassTint.a + fresnel * 0.08h);
 
-                half3 snowAndWetCol = lerp(wetBeadCol, crystalCol, saturate(crystalMask * 1.15h + frostHaze * 0.9h));
+                half3 snowAndWetCol = lerp(wetBeadCol, crystalCol, saturate(crystalMask * 1.15h + frostHaze * 1.10h));
                 half3 finalRGB = lerp(cleanGlassCol, snowAndWetCol, saturate(totalVis * 1.35h));
-                half finalAlpha = saturate(lerp(cleanAlpha, 0.70h, totalVis));
+                half maxSnowAlpha = (_IsSideWindow < 0.5) ? 0.84h : 0.70h;
+                half finalAlpha = saturate(lerp(cleanAlpha, maxSnowAlpha, totalVis));
 
                 return half4(finalRGB, finalAlpha);
             }
