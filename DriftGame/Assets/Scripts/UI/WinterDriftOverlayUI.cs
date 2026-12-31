@@ -42,6 +42,7 @@ namespace DriftGame.UI
         private bool fxColorGrading = true;
 
         private Material cachedSkybox;
+        private BmwWindshieldSnowAndWipers wipers;
         private GUIStyle failureBoxStyle;
         private GUIStyle failureTitleStyle;
         private GUIStyle failureSubStyle;
@@ -51,6 +52,8 @@ namespace DriftGame.UI
         private void Start()
         {
             cachedSkybox = RenderSettings.skybox;
+            if (car != null)
+                wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
         }
 
         private void Update()
@@ -116,18 +119,34 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   LPM — Rozglądanie   |   M — Manual (Z/X)   |   C — Kamera   |   R — Reset   |   F1 — 12 Efektów",
+                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   Shift — Clutch Kick   |   V — Wycieraczki   |   LPM — Rozglądanie   |   M — Manual (Z/X)   |   C — Kamera   |   F1 — 12 Efektów",
                     hintStyle);
                 GUI.color = prev;
             }
 
-            // Brief minimalist toast when toggling Auto/Manual transmission (M)
-            if (car != null && car.ModeNotificationTimer > 0f && !car.IsFailedOffTrack)
+            if (wipers == null && car != null)
+                wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
+
+            // Brief minimalist toast when toggling Auto/Manual (M) or Wipers (V)
+            string toastText = null;
+            float toastTimer = 0f;
+            if (car != null && car.ModeNotificationTimer > 0f)
             {
-                float alpha = Mathf.Clamp01(car.ModeNotificationTimer / 0.8f);
+                toastText = car.ModeNotificationText;
+                toastTimer = car.ModeNotificationTimer;
+            }
+            if (wipers != null && wipers.WiperToastTimer > toastTimer)
+            {
+                toastText = wipers.WiperToastText;
+                toastTimer = wipers.WiperToastTimer;
+            }
+
+            if (!string.IsNullOrEmpty(toastText) && toastTimer > 0f && (car == null || !car.IsFailedOffTrack))
+            {
+                float alpha = Mathf.Clamp01(toastTimer / 0.8f);
                 Color prev = GUI.color;
                 GUI.color = new Color(1f, 0.92f, 0.72f, alpha);
-                GUI.Label(new Rect(0f, 44f, Screen.width, 26f), car.ModeNotificationText, hintStyle);
+                GUI.Label(new Rect(0f, 44f, Screen.width, 26f), toastText, hintStyle);
                 GUI.color = prev;
             }
 

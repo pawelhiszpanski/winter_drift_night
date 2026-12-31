@@ -145,7 +145,9 @@ namespace DriftGame.Vehicle
         {
             if (car == null) return;
             snapRpm = car.CurrentRpm;
-            snapThrottle = car.ThrottleInput;
+            // In Automatic Reverse, player holds 'S' (BrakeInput) as reverse throttle -> keep full V8 audio open!
+            bool reversingAuto = car.CurrentGear == -1 && !car.manualTransmission;
+            snapThrottle = reversingAuto ? car.BrakeInput : car.ThrottleInput;
             snapSpeedKmh = car.SpeedKmh;
             snapTireSlip = car.RearSlipIntensity;
             snapWheelSpin = car.RearWheelSpinRatio;

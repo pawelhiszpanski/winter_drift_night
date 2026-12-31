@@ -209,9 +209,28 @@ namespace DriftGame.Vehicle
                 }
             }
 
+            // Enhance rear snow-powder roost emitters so drifts & snowbank splashes throw lively billowy snow plumes!
+            ConfigureEnhancedSnowSpray(leftRearSnowSpray);
+            ConfigureEnhancedSnowSpray(rightRearSnowSpray);
+
             lastDistanceSamplePos = transform.position;
             engineFlywheelRpm = idleRpm;
             CurrentRpm = idleRpm;
+        }
+
+        private static void ConfigureEnhancedSnowSpray(ParticleSystem ps)
+        {
+            if (ps == null) return;
+            var main = ps.main;
+            main.maxParticles = 420;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 1.25f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.38f, 1.15f);
+            main.startColor = new Color(0.88f, 0.93f, 1.0f, 0.46f);
+
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 1.35f;
+            noise.frequency = 0.65f;
         }
 
         private void Update()
@@ -1100,12 +1119,13 @@ namespace DriftGame.Vehicle
 
         private void UpdateParticlesAndBrakeLights(float dt)
         {
-            float emissionRate = (RearSlipIntensity > 0.10f && (SpeedKmh > 5f || RearWheelSpinRatio > 0.35f))
-                ? Mathf.Lerp(12f, 88f, RearSlipIntensity)
+            float emissionRate = (RearSlipIntensity > 0.08f && (SpeedKmh > 4f || RearWheelSpinRatio > 0.30f))
+                ? Mathf.Lerp(18f, 165f, RearSlipIntensity) + SnowbankImpactIntensity * (SpeedKmh > 8f ? 90f : 0f)
                 : 0f;
 
-            SetSprayRate(leftRearSnowSpray, emissionRate);
-            SetSprayRate(rightRearSnowSpray, emissionRate);
+            float spraySpeed = Mathf.Lerp(2.8f, 9.5f, Mathf.Clamp01(SpeedKmh / 95f + RearWheelSpinRatio * 0.45f));
+            SetSprayState(leftRearSnowSpray, emissionRate, spraySpeed);
+            SetSprayState(rightRearSnowSpray, emissionRate, spraySpeed);
 
             // Brake lights + 3rd top LED bar:
             // - Idle / normal night driving: dimmed sleek dark ruby red (3rd bar OFF).
@@ -1175,11 +1195,13 @@ namespace DriftGame.Vehicle
                 reverseLightMat.SetColor(EmissionColorId, Color.black);
         }
 
-        private static void SetSprayRate(ParticleSystem ps, float rate)
+        private static void SetSprayState(ParticleSystem ps, float rate, float speed)
         {
             if (ps == null) return;
             var em = ps.emission;
             em.rateOverTime = rate;
+            var main = ps.main;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.65f, speed * 1.25f);
         }
 
         private void UpdateDistanceAndDriftScoring(float dt)

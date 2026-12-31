@@ -57,8 +57,15 @@ namespace DriftGame.Vehicle
         private int cameraMode; // 0 = Cockpit (default), 1 = Hood, 2 = Chase
         public bool IsExteriorCamera => cameraMode != 0;
         private Vector3 headOffset;
+        private Vector3 headOffsetVel;
         private float headLookYaw;
         private float headRoll;
+        private float headRollVel;
+        private float lastDriftAngleDeg;
+        private float smoothedDriftTransitionRate;
+        private float smoothedAccelLat;
+        private float lastLateralSpeed;
+        private float chaseTransitionRoll;
         private float mouseLookYaw;
         private float mouseLookPitch;
         private bool isMouseLooking;
@@ -71,6 +78,7 @@ namespace DriftGame.Vehicle
         private bool headlightsEnabled = true;
 
         private Rigidbody carRb;
+        private BmwWindshieldSnowAndWipers windshieldWipers;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -88,6 +96,14 @@ namespace DriftGame.Vehicle
             {
                 displayedSpeedKmh = car.SpeedKmh;
                 displayedRpm = car.CurrentRpm;
+            }
+
+            // Auto-attach dynamic RAVE34 windshield snow & animated 3D wipers (works immediately without scene rebuild!)
+            windshieldWipers = GetComponent<BmwWindshieldSnowAndWipers>();
+            if (windshieldWipers == null)
+            {
+                windshieldWipers = gameObject.AddComponent<BmwWindshieldSnowAndWipers>();
+                windshieldWipers.car = car;
             }
 
             CollectNoMotionCockpitRenderers();
@@ -180,6 +196,17 @@ namespace DriftGame.Vehicle
             {
                 if (noMotionCockpitRenderers[i] != null)
                     noMotionCockpitRenderers[i].motionVectorGenerationMode = mode;
+            }
+
+            // Keep 3D animated wipers crisp (zero stippled motion-blur smear!) in Cockpit view too
+            if (windshieldWipers != null && windshieldWipers.WiperRenderers != null)
+            {
+                var wRends = windshieldWipers.WiperRenderers;
+                for (int i = 0; i < wRends.Length; i++)
+                {
+                    if (wRends[i] != null)
+                        wRends[i].motionVectorGenerationMode = mode;
+                }
             }
         }
 
@@ -309,28 +336,38 @@ namespace DriftGame.Vehicle
         {
             if (mainCamera == null) return;
 
+            // Track real lateral G-forces & drift left<->right transition whip velocity (for RAVE34 visceral head swing!)
+            float rawAccelLong = Mathf.Clamp((car.ForwardSpeedMs - lastForwardSpeed) / dt, -14f, 14f);
+            lastForwardSpeed = car.ForwardSpeedMs;
+            smoothedAccelLong = Mathf.Lerp(smoothedAccelLong, rawAccelLong, 1f - Mathf.Exp(-6.5f * dt));
+
+            float rawAccelLat = Mathf.Clamp((car.LateralSpeedMs - lastLateralSpeed) / dt, -16f, 16f);
+            lastLateralSpeed = car.LateralSpeedMs;
+            smoothedAccelLat = Mathf.Lerp(smoothedAccelLat, rawAccelLat, 1f - Mathf.Exp(-7.5f * dt));
+
+            float rawDriftRate = Mathf.Clamp((car.DriftAngleDeg - lastDriftAngleDeg) / dt, -180f, 180f);
+            lastDriftAngleDeg = car.DriftAngleDeg;
+            smoothedDriftTransitionRate = Mathf.Lerp(smoothedDriftTransitionRate, rawDriftRate, 1f - Mathf.Exp(-8.5f * dt));
+
             if (cameraMode == 0 && cockpitEyeAnchor != null)
             {
-                // Smooth longitudinal G-force nod & off-road snowbank vibration (filtered to avoid 50Hz/60Hz beat jitter!)
-                float rawAccelLong = Mathf.Clamp((car.ForwardSpeedMs - lastForwardSpeed) / dt, -14f, 14f);
-                lastForwardSpeed = car.ForwardSpeedMs;
-                smoothedAccelLong = Mathf.Lerp(smoothedAccelLong, rawAccelLong, 1f - Mathf.Exp(-6.5f * dt));
-
                 float snowJitter = 0f;
                 if (car.SnowbankImpactIntensity > 0.14f && car.SpeedKmh > 8f)
                 {
                     snowJitter = (Mathf.PerlinNoise(Time.time * 22f, 1.3f) - 0.5f) * 0.022f * car.SnowbankImpactIntensity;
                 }
 
-                // Tactile lateral driver head inertia during sideways drifts + longitudinal brake/throttle nod
+                // Spring-damped lateral driver head sway + whip during left<->right drift transitions!
+                float transitionKickX = Mathf.Clamp(-smoothedDriftTransitionRate * 0.00032f - smoothedAccelLat * 0.0022f, -0.036f, 0.036f);
+                float driftOffsetX = Mathf.Clamp(-car.DriftAngleDeg * 0.00072f + transitionKickX, -0.056f, 0.056f);
                 Vector3 targetOffset = new Vector3(
-                    Mathf.Clamp(-car.DriftAngleDeg * 0.00065f, -0.032f, 0.032f),
+                    driftOffsetX,
                     snowJitter,
                     Mathf.Clamp(-smoothedAccelLong * 0.0014f, -0.020f, 0.018f)
                 );
-                headOffset = Vector3.Lerp(headOffset, targetOffset, 1f - Mathf.Exp(-10f * dt));
+                headOffset = Vector3.SmoothDamp(headOffset, targetOffset, ref headOffsetVel, 0.095f);
 
-                // RAVE34-style natural drift apex glance (looks smoothly toward direction of travel during sideways slides!) + Q/E manual peek
+                // RAVE34-style dynamic drift apex swing (smoothly swings across the windshield on transitions!) + Q/E manual peek
                 float manualPeek = 0f;
                 var kb = Keyboard.current;
                 if (kb != null)
@@ -339,12 +376,17 @@ namespace DriftGame.Vehicle
                     if (kb.eKey.isPressed) manualPeek += 34f;
                 }
 
-                float driftGlance = (car.SpeedKmh > 14f && !isMouseLooking)
-                    ? Mathf.Clamp(car.DriftAngleDeg * 0.34f, -16.5f, 16.5f)
+                float driftGlance = (car.SpeedKmh > 12f && !isMouseLooking)
+                    ? Mathf.Clamp(car.DriftAngleDeg * 0.38f + smoothedDriftTransitionRate * 0.035f, -20.0f, 20.0f)
                     : 0f;
-                headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-6.8f * dt));
-                headRoll = Mathf.Lerp(headRoll, Mathf.Clamp(-car.DriftAngleDeg * 0.055f, -2.6f, 2.6f), 1f - Mathf.Exp(-7.5f * dt));
-                float pitchNod = Mathf.Clamp(-smoothedAccelLong * 0.09f, -1.0f, 1.2f);
+                headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-6.2f * dt));
+
+                // Tactile RAVE34 horizon tilt (roll) reacting to sideways G-force AND left<->right transition whip!
+                float targetRoll = Mathf.Clamp(
+                    -car.DriftAngleDeg * 0.075f - smoothedDriftTransitionRate * 0.026f - smoothedAccelLat * 0.14f,
+                    -5.2f, 5.2f);
+                headRoll = Mathf.SmoothDamp(headRoll, targetRoll, ref headRollVel, 0.11f);
+                float pitchNod = Mathf.Clamp(-smoothedAccelLong * 0.10f, -1.1f, 1.3f);
 
                 mainCamera.transform.position = cockpitEyeAnchor.TransformPoint(headOffset + seatUserAdjust);
                 mainCamera.transform.rotation = cockpitEyeAnchor.rotation * Quaternion.Euler(
@@ -363,7 +405,7 @@ namespace DriftGame.Vehicle
             }
             else
             {
-                // Smooth drift chase camera — strictly horizontal XZ look direction + optional 360-deg LMB orbit!
+                // Smooth drift chase camera — strictly horizontal XZ look direction + optional 360-deg LMB orbit + transition whip!
                 Vector3 carFwdFlat = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
                 if (carFwdFlat.sqrMagnitude < 0.0001f) carFwdFlat = Vector3.forward;
                 carFwdFlat.Normalize();
@@ -378,7 +420,7 @@ namespace DriftGame.Vehicle
                         Vector3 velDirFlat = velFlat.normalized;
                         if (Vector3.Dot(carFwdFlat, velDirFlat) > 0.15f)
                         {
-                            targetLookFwd = Vector3.Slerp(carFwdFlat, velDirFlat, 0.56f).normalized;
+                            targetLookFwd = Vector3.Slerp(carFwdFlat, velDirFlat, 0.58f).normalized;
                         }
                     }
                 }
@@ -390,7 +432,7 @@ namespace DriftGame.Vehicle
                 }
                 else
                 {
-                    chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-7.5f * dt)).normalized;
+                    chaseLookDir = Vector3.Slerp(chaseLookDir, targetLookFwd, 1f - Mathf.Exp(-7.2f * dt)).normalized;
                 }
 
                 Vector3 lookTarget = transform.position + Vector3.up * 0.9f;
@@ -399,7 +441,6 @@ namespace DriftGame.Vehicle
                 bool hasOrbitOffset = Mathf.Abs(mouseLookYaw) > 0.02f || Mathf.Abs(mouseLookPitch) > 0.02f;
                 if (hasOrbitOffset)
                 {
-                    // Base chase offset from lookTarget: distance ~5.76m, elevation ~11.0 deg above horizontal
                     Vector3 orbitedFwd = Quaternion.AngleAxis(mouseLookYaw, Vector3.up) * chaseLookDir;
                     Vector3 rightAxis = Vector3.Cross(Vector3.up, orbitedFwd).normalized;
                     float elevDeg = Mathf.Clamp(11.0f + mouseLookPitch, 3.0f, 54.0f);
@@ -408,7 +449,10 @@ namespace DriftGame.Vehicle
                 }
                 else
                 {
-                    desiredPos = transform.position - chaseLookDir * 5.65f + Vector3.up * 2.02f;
+                    // Subtle lateral whip swing during left<->right drift transitions
+                    Vector3 chaseRight = Vector3.Cross(Vector3.up, chaseLookDir).normalized;
+                    float whipSideOffset = Mathf.Clamp(-smoothedDriftTransitionRate * 0.0045f, -0.42f, 0.42f);
+                    desiredPos = transform.position - chaseLookDir * 5.65f + chaseRight * whipSideOffset + Vector3.up * 2.02f;
                 }
 
                 float smoothTime = isMouseLooking ? 0.025f : 0.085f;
@@ -416,10 +460,16 @@ namespace DriftGame.Vehicle
                 Vector3 toCar = lookTarget - mainCamera.transform.position;
                 if (toCar.sqrMagnitude > 0.001f)
                 {
+                    float targetChaseRoll = isMouseLooking
+                        ? 0f
+                        : Mathf.Clamp(-smoothedDriftTransitionRate * 0.016f - car.DriftAngleDeg * 0.025f, -2.4f, 2.4f);
+                    chaseTransitionRoll = Mathf.Lerp(chaseTransitionRoll, targetChaseRoll, 1f - Mathf.Exp(-6.5f * dt));
+
                     float rotSpeed = isMouseLooking ? 28f : 12f;
+                    Quaternion targetRot = Quaternion.LookRotation(toCar, Vector3.up) * Quaternion.Euler(0f, 0f, chaseTransitionRoll);
                     mainCamera.transform.rotation = Quaternion.Slerp(
                         mainCamera.transform.rotation,
-                        Quaternion.LookRotation(toCar, Vector3.up),
+                        targetRot,
                         1f - Mathf.Exp(-rotSpeed * dt));
                 }
                 mainCamera.fieldOfView = 65f;
