@@ -28,12 +28,12 @@ namespace DriftGame.Vehicle
 
         [Header("Snow Accumulation Tuning")]
         [Tooltip("Base snowfall accumulation rate on the windshield when parked.")]
-        public float baseAccumulationRate = 0.036f;
+        public float baseAccumulationRate = 0.022f;
         [Tooltip("Additional accumulation rate at 100 km/h driving into the blizzard.")]
-        public float speedAccumulationBoost = 0.095f;
+        public float speedAccumulationBoost = 0.062f;
 
-        private const int MaskW = 128;
-        private const int MaskH = 64;
+        private const int MaskW = 256;
+        private const int MaskH = 128;
 
         private Texture2D snowMaskTex;
         private byte[] maskBytes;
@@ -44,13 +44,15 @@ namespace DriftGame.Vehicle
         private Material sideGlassMat;
         private Renderer[] wiperRenderers;
 
-        // Exact BMW wiper geometry in normalized windshield UV [0..1] x [0..1]
-        private static readonly Vector2 LeftPivotUV = new Vector2(0.22f, -0.07f);
-        private static readonly Vector2 RightPivotUV = new Vector2(0.66f, -0.07f);
+        // Real LHD BMW M5 F10 wiper geometry in normalized windshield UV [0..1] x [0..1]:
+        // Left (driver) wiper hinged at far-left cowl (u=0.04) sweeping 2..89 deg right up to driver A-pillar,
+        // Right (passenger) wiper hinged at center cowl (u=0.49) sweeping 2..84 deg across center & passenger side!
+        private static readonly Vector2 LeftPivotUV = new Vector2(0.04f, -0.08f);
+        private static readonly Vector2 RightPivotUV = new Vector2(0.49f, -0.08f);
         private const float LeftBladeLenUV = 0.62f;
-        private const float RightBladeLenUV = 0.58f;
-        private const float LeftBladeInnerUV = 0.14f;
-        private const float RightBladeInnerUV = 0.13f;
+        private const float RightBladeLenUV = 0.56f;
+        private const float LeftBladeInnerUV = 0.05f;
+        private const float RightBladeInnerUV = 0.05f;
 
         // 3D animated wiper transforms fitted onto the windshield surface
         private Transform leftWiperPivot;
@@ -123,8 +125,8 @@ namespace DriftGame.Vehicle
                     flakeSeed[idx] = 0.55f + n * 0.90f;
 
                     // Light starting winter snow on the windshield so the atmosphere is immediately visible on Play!
-                    bool inSweep = IsInsideAnyWiperArc(u, v);
-                    float initVal = inSweep ? (0.14f + n * 0.14f) : (0.34f + n * 0.28f);
+                    float sweepCov = EvaluateAnyWiperArcCoverage(u, v);
+                    float initVal = Mathf.Lerp(0.32f + n * 0.24f, 0.11f + n * 0.11f, sweepCov);
                     maskFloat[idx] = initVal;
                     maskBytes[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(initVal * 255f), 0, 255);
                 }
@@ -266,33 +268,33 @@ namespace DriftGame.Vehicle
 
             var rends = new List<Renderer>(6);
 
-            // Compute exact outward clearance over the windshield's convex center bulge so 3D wipers NEVER clip glass!
-            Vector3 refPt = new Vector3(0f, minY, bottomZ);
-            float maxBulgeOut = 0f;
+            // Compute exact forward (+Z) clearance over the windshield's convex center bulge WITHOUT lifting wipers upward into the glass!
+            float maxCenterZ = bottomZ;
             for (int i = 0; i < localPts.Length; i++)
             {
-                float dOut = Vector3.Dot(localPts[i] - refPt, glassOutNormal);
-                if (dOut > maxBulgeOut) maxBulgeOut = dOut;
+                float vNorm = (localPts[i].y - minY) / spanY;
+                if (vNorm < 0.18f && localPts[i].z > maxCenterZ)
+                    maxCenterZ = localPts[i].z;
             }
-            float clearOffset = Mathf.Clamp(maxBulgeOut + 0.012f, 0.016f, 0.055f);
+            float cowlZ = maxCenterZ + 0.018f;
 
-            // Driver wiper (left) & Passenger wiper (center-right) hugging the outer windshield cleanly!
+            // Tuck BOTH wiper pivots cleanly down at the bottom cowl edge (below the visible dashboard rim)
+            // so parked blades sit discreetly at the very bottom of the windshield, NEVER floating in mid-glass!
             Vector3 leftPivotLocal = new Vector3(
                 Mathf.Lerp(minX, maxX, LeftPivotUV.x),
-                minY + 0.015f,
-                bottomZ) + glassOutNormal * clearOffset;
+                minY - 0.022f,
+                cowlZ);
 
             Vector3 rightPivotLocal = new Vector3(
                 Mathf.Lerp(minX, maxX, RightPivotUV.x),
-                minY + 0.015f,
-                bottomZ) + glassOutNormal * clearOffset;
+                minY - 0.022f,
+                cowlZ);
 
             // Align pivot Z axis along outward glass normal so rotating around local Z sweeps flat across the windshield!
             Quaternion baseAlign = Quaternion.LookRotation(glassOutNormal, glassUpDir);
 
-            float glassDiag = Mathf.Sqrt(spanX * spanX + (spanY * spanY + (topZ - bottomZ) * (topZ - bottomZ)));
-            float leftLenMeters = Mathf.Clamp(glassDiag * 0.36f, 0.44f, 0.64f);
-            float rightLenMeters = Mathf.Clamp(glassDiag * 0.33f, 0.40f, 0.58f);
+            float leftLenMeters = Mathf.Clamp(spanX * 0.48f, 0.48f, 0.66f);
+            float rightLenMeters = Mathf.Clamp(spanX * 0.43f, 0.42f, 0.58f);
 
             leftWiperPivot = CreateSingleWiperAssembly(wipersRoot.transform, "DriverWiperPivot", leftPivotLocal, baseAlign, leftLenMeters, wiperMat, rends);
             rightWiperPivot = CreateSingleWiperAssembly(wipersRoot.transform, "PassengerWiperPivot", rightPivotLocal, baseAlign, rightLenMeters, wiperMat, rends);
@@ -329,24 +331,24 @@ namespace DriftGame.Vehicle
             cap.transform.localScale = new Vector3(0.026f, 0.012f, 0.026f);
             ConfigureWiperPart(cap, mat, rendsOut);
 
-            // Sleek wiper arm extending along local +X (parked horizontally toward passenger side)
-            float armLen = totalLength * 0.56f;
+            // Sleek low-profile BMW wiper arm extending along local +X (parked flat at bottom cowl)
+            float armLen = totalLength * 0.52f;
             var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
             arm.name = "WiperArm";
             Destroy(arm.GetComponent<Collider>());
             arm.transform.SetParent(pivot.transform, false);
-            arm.transform.localPosition = new Vector3(armLen * 0.5f, 0.008f, 0.006f);
-            arm.transform.localScale = new Vector3(armLen, 0.011f, 0.008f);
+            arm.transform.localPosition = new Vector3(armLen * 0.5f, 0.005f, 0.004f);
+            arm.transform.localScale = new Vector3(armLen, 0.0075f, 0.006f);
             ConfigureWiperPart(arm, mat, rendsOut);
 
-            // Aerotwin rubber blade hugging the glass surface
-            float bladeLen = totalLength * 0.78f;
+            // Slim Aerotwin rubber blade hugging the windshield surface
+            float bladeLen = totalLength * 0.80f;
             var blade = GameObject.CreatePrimitive(PrimitiveType.Cube);
             blade.name = "AerotwinBlade";
             Destroy(blade.GetComponent<Collider>());
             blade.transform.SetParent(pivot.transform, false);
-            blade.transform.localPosition = new Vector3(totalLength * 0.62f, 0.012f, -0.003f);
-            blade.transform.localScale = new Vector3(bladeLen, 0.014f, 0.012f);
+            blade.transform.localPosition = new Vector3(totalLength * 0.58f, 0.007f, -0.002f);
+            blade.transform.localScale = new Vector3(bladeLen, 0.009f, 0.008f);
             ConfigureWiperPart(blade, mat, rendsOut);
 
             return pivot.transform;
@@ -498,15 +500,11 @@ namespace DriftGame.Vehicle
             // Smooth ease-in-out motor curve so blades accelerate & decelerate like real BMW wipers
             float eased = linearT * linearT * (3f - 2f * linearT);
 
-            // Parked: +6 deg (flat near bottom hood); Full sweep: +86 deg (parallel to driver A-pillar!)
-            // Note: local +X extends toward passenger right; rotating around outward +Z sweeps counter-clockwise (up & left)!
-            float angleDeg = Mathf.Lerp(5f, 84f, eased);
-            Quaternion sweepRot = Quaternion.AngleAxis(angleDeg, Vector3.forward);
-
+            // Parked flat at bottom cowl (2 deg), sweeping smoothly up to 93 deg right parallel to driver A-pillar!
             if (leftWiperPivot != null)
-                leftWiperPivot.localRotation = leftWiperBaseRot * sweepRot;
+                leftWiperPivot.localRotation = leftWiperBaseRot * Quaternion.AngleAxis(Mathf.Lerp(2f, 93f, eased), Vector3.forward);
             if (rightWiperPivot != null)
-                rightWiperPivot.localRotation = rightWiperBaseRot * Quaternion.AngleAxis(Mathf.Lerp(7f, 82f, eased), Vector3.forward);
+                rightWiperPivot.localRotation = rightWiperBaseRot * Quaternion.AngleAxis(Mathf.Lerp(2f, 84f, eased), Vector3.forward);
         }
 
         private void WipeSnowMaskBetween(float t0, float t1)
@@ -517,13 +515,11 @@ namespace DriftGame.Vehicle
             float aMin = Mathf.Min(e0, e1);
             float aMax = Mathf.Max(e0, e1);
 
-            // Convert normalized sweep [0..1] to exact UV angles (radians from +U right toward +V up & -U left)
-            float leftAngMin = Mathf.Lerp(5f, 84f, aMin) * Mathf.Deg2Rad;
-            float leftAngMax = Mathf.Lerp(5f, 84f, aMax) * Mathf.Deg2Rad;
-            float rightAngMin = Mathf.Lerp(7f, 82f, aMin) * Mathf.Deg2Rad;
-            float rightAngMax = Mathf.Lerp(7f, 82f, aMax) * Mathf.Deg2Rad;
+            float leftAngMin = Mathf.Lerp(2f, 93f, aMin) * Mathf.Deg2Rad;
+            float leftAngMax = Mathf.Lerp(2f, 93f, aMax) * Mathf.Deg2Rad;
+            float rightAngMin = Mathf.Lerp(2f, 84f, aMin) * Mathf.Deg2Rad;
+            float rightAngMax = Mathf.Lerp(2f, 84f, aMax) * Mathf.Deg2Rad;
 
-            // Pad slightly so fast sweeps never skip a texel
             const float angPad = 0.045f;
 
             for (int y = 0; y < MaskH; y++)
@@ -533,34 +529,43 @@ namespace DriftGame.Vehicle
                 for (int x = 0; x < MaskW; x++)
                 {
                     float u = (x + 0.5f) / MaskW;
-                    if (CheckBladeSweepHit(u, v, LeftPivotUV, LeftBladeInnerUV, LeftBladeLenUV, leftAngMin - angPad, leftAngMax + angPad)
-                        || CheckBladeSweepHit(u, v, RightPivotUV, RightBladeInnerUV, RightBladeLenUV, rightAngMin - angPad, rightAngMax + angPad))
+                    float wL = EvaluateBladeSweepSoft(u, v, LeftPivotUV, LeftBladeInnerUV, LeftBladeLenUV, leftAngMin - angPad, leftAngMax + angPad);
+                    float wR = EvaluateBladeSweepSoft(u, v, RightPivotUV, RightBladeInnerUV, RightBladeLenUV, rightAngMin - angPad, rightAngMax + angPad);
+                    float wipeStrength = Mathf.Max(wL, wR);
+                    if (wipeStrength > 0.001f)
                     {
-                        // Leave crystal-clear wiped glass (tiny 0.015 residual sheen)
-                        maskFloat[row + x] *= 0.06f;
+                        // Soft feathered wipe leaves crisp clean glass inside arc & smooth frosted fade at edges!
+                        maskFloat[row + x] *= Mathf.Lerp(1f, 0.04f, wipeStrength);
                     }
                 }
             }
         }
 
-        private static bool CheckBladeSweepHit(
+        private static float EvaluateBladeSweepSoft(
             float u, float v, Vector2 pivot, float rMin, float rMax, float angMinRad, float angMaxRad)
         {
-            // Aspect-correct UV distance (windshield is ~2.1x wider than tall!)
-            float dx = (u - pivot.x) * 1.0f;
-            float dy = (v - pivot.y) * 0.52f;
+            // Aspect-correct distance for BMW windshield (~2.25:1 width:height)
+            float dx = (u - pivot.x);
+            float dy = (v - pivot.y) * 0.46f;
             float r = Mathf.Sqrt(dx * dx + dy * dy);
-            if (r < rMin || r > rMax) return false;
+            if (r < rMin - 0.03f || r > rMax + 0.04f) return 0f;
 
-            // Angle from +U right (parked flat) sweeping counter-clockwise up toward +V and left
             float ang = Mathf.Atan2(dy, dx);
-            return ang >= angMinRad && ang <= angMaxRad;
+            if (ang < angMinRad - 0.05f || ang > angMaxRad + 0.05f) return 0f;
+
+            // Smooth 3.5% radial & angular feather so wiped edge looks natural & frosty (ZERO blocky steps!)
+            float rIn = Mathf.Clamp01((r - (rMin - 0.02f)) / 0.03f);
+            float rOut = Mathf.Clamp01(((rMax + 0.03f) - r) / 0.045f);
+            float aIn = Mathf.Clamp01((ang - (angMinRad - 0.04f)) / 0.05f);
+            float aOut = Mathf.Clamp01(((angMaxRad + 0.04f) - ang) / 0.05f);
+            return rIn * rOut * aIn * aOut;
         }
 
-        private static bool IsInsideAnyWiperArc(float u, float v)
+        private static float EvaluateAnyWiperArcCoverage(float u, float v)
         {
-            return CheckBladeSweepHit(u, v, LeftPivotUV, LeftBladeInnerUV, LeftBladeLenUV, 5f * Mathf.Deg2Rad, 84f * Mathf.Deg2Rad)
-                || CheckBladeSweepHit(u, v, RightPivotUV, RightBladeInnerUV, RightBladeLenUV, 7f * Mathf.Deg2Rad, 82f * Mathf.Deg2Rad);
+            float wL = EvaluateBladeSweepSoft(u, v, LeftPivotUV, LeftBladeInnerUV, LeftBladeLenUV, 2f * Mathf.Deg2Rad, 93f * Mathf.Deg2Rad);
+            float wR = EvaluateBladeSweepSoft(u, v, RightPivotUV, RightBladeInnerUV, RightBladeLenUV, 2f * Mathf.Deg2Rad, 84f * Mathf.Deg2Rad);
+            return Mathf.Max(wL, wR);
         }
 
         private void OnDestroy()

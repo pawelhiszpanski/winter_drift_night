@@ -78,9 +78,31 @@ namespace DriftGame.Rendering
 
             // Lock cockpit mirror cameras cleanly in car-local space once so they move in exact rigid
             // lockstep with the car's interpolated Rigidbody — ZERO high-speed lag or jitter!
-            CalibrateRigidMirrorCamera(centerMirrorCamera, centerMirrorPlane, fov: 36f);
+            // Center rearview camera sits cleanly at the rear windshield header looking straight back over the snowy road
+            // (completely unobstructed by dark cabin headliner, C-pillars, or rear headrests!).
+            CalibrateCenterRearviewCamera(centerMirrorCamera, fov: 46f);
             CalibrateRigidMirrorCamera(leftMirrorCamera, leftMirrorPlane, fov: 34f);
             CalibrateRigidMirrorCamera(rightMirrorCamera, rightMirrorPlane, fov: 38f);
+
+            // Slightly boost mirror night visibility so snowy road, trees & warm streetlamps read crisply like RAVE34
+            if (centerMirrorMaterial != null) centerMirrorMaterial.SetFloat("_Exposure", 1.65f);
+            if (leftMirrorMaterial != null) leftMirrorMaterial.SetFloat("_Exposure", 1.45f);
+            if (rightMirrorMaterial != null) rightMirrorMaterial.SetFloat("_Exposure", 1.45f);
+        }
+
+        private void CalibrateCenterRearviewCamera(Camera mirrorCam, float fov)
+        {
+            if (mirrorCam == null || carTransform == null)
+                return;
+
+            // Mount rigidly to carTransform just outside the top rear glass looking straight back & 2.5 deg down onto the snowy road
+            mirrorCam.transform.SetParent(carTransform, false);
+            mirrorCam.transform.localPosition = new Vector3(0f, 1.24f, -1.42f);
+            mirrorCam.transform.localRotation = Quaternion.LookRotation(new Vector3(0f, -0.045f, -1f).normalized, Vector3.up);
+            mirrorCam.nearClipPlane = 0.35f;
+            mirrorCam.farClipPlane = 135f;
+            mirrorCam.fieldOfView = fov;
+            mirrorCam.enabled = planarReflectionsEnabled;
         }
 
         private void LateUpdate()

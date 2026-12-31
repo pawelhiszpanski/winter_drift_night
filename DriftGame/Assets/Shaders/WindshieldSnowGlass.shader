@@ -102,17 +102,17 @@ Shader "DriftGame/WindshieldSnowGlass"
                 float id = Hash21(cell + 17.3);
 
                 // Cell active probability controlled by accumulated snow density
-                half active = smoothstep(1.0h - densityThreshold, 1.0h - densityThreshold + 0.16h, (half)id);
+                half active = smoothstep(1.0h - densityThreshold, 1.0h - densityThreshold + 0.18h, (half)id);
                 if (active <= 0.001h) return 0.0h;
 
-                float2 center = 0.18 + rnd * 0.64;
+                float2 center = 0.22 + rnd * 0.56;
                 float2 d = f - center;
-                // Slight vertical stretch when wet snowflakes streak at speed
-                d.y /= (1.0 + streakY * 0.85);
+                // Subtle vertical stretch only when wet droplets streak at speed
+                d.y /= (1.0 + streakY * 0.55);
 
                 float dist = length(d);
-                float r = (0.10 + rnd.x * 0.22) * radiusScale;
-                half dotMask = 1.0h - (half)smoothstep(r * 0.22, r, dist);
+                float r = (0.065 + rnd.x * 0.115) * radiusScale;
+                half dotMask = 1.0h - (half)smoothstep(r * 0.20, r, dist);
                 return dotMask * active;
             }
 
@@ -165,16 +165,16 @@ Shader "DriftGame/WindshieldSnowGlass"
                     streakUV.y -= _StreakOffset * 0.05;
                 }
 
-                // 3 scales of crisp snow crystals & wet droplets on the glass!
-                half streakAmt = _SpeedNorm * 0.75h;
-                half flakesSmall  = FlakeLayer(glassUV, float2(78.0, 44.0), saturate(snowAccum * 1.25h), 0.92h, streakAmt * 0.4h);
-                half flakesMed    = FlakeLayer(streakUV + float2(3.7, 1.9), float2(38.0, 22.0), saturate(snowAccum * 0.95h), 0.95h, streakAmt);
-                half flakesLarge  = FlakeLayer(streakUV + float2(9.1, 4.3), float2(18.0, 11.0), saturate((snowAccum - 0.18h) * 0.85h), 0.85h, streakAmt * 1.15h);
+                // 3 aspect-corrected scales (~2.3:1) of fine, crisp RAVE34 snow crystals & wet droplets (NO giant oval blobs!)
+                half streakAmt = _SpeedNorm * 0.55h;
+                half flakesSmall  = FlakeLayer(glassUV, float2(230.0, 100.0), saturate(snowAccum * 1.15h), 0.95h, streakAmt * 0.25h);
+                half flakesMed    = FlakeLayer(streakUV + float2(3.7, 1.9), float2(138.0, 60.0), saturate(snowAccum * 0.85h), 0.92h, streakAmt * 0.65h);
+                half flakesLarge  = FlakeLayer(streakUV + float2(9.1, 4.3), float2(78.0, 34.0), saturate((snowAccum - 0.14h) * 0.72h), 0.85h, streakAmt * 0.85h);
 
-                // Soft slush haze when thick snow piles up (clearly motivates turning on wipers!)
-                half slushHaze = saturate((snowAccum - 0.32h) * 0.85h) * 0.46h + edgeFrost;
-                half totalFlake = saturate(flakesSmall * 0.65h + flakesMed * 0.85h + flakesLarge * 0.78h);
-                half snowCoverage = saturate(totalFlake * (0.45h + snowAccum * 0.65h) + slushHaze);
+                // Delicate icy frost haze when thick snow piles up (translucent, never an opaque white wall!)
+                half slushHaze = saturate((snowAccum - 0.36h) * 0.65h) * 0.28h + edgeFrost * 0.55h;
+                half totalFlake = saturate(flakesSmall * 0.58h + flakesMed * 0.78h + flakesLarge * 0.68h);
+                half snowCoverage = saturate(totalFlake * (0.42h + snowAccum * 0.52h) + slushHaze);
 
                 // Evaluate URP Forward+ lighting so windshield snow GLOWS warmly under streetlamps & cool in headlights!
                 half3 viewDirWS = normalize(GetWorldSpaceViewDir(i.positionWS));
@@ -207,8 +207,8 @@ Shader "DriftGame/WindshieldSnowGlass"
                 half3 cleanGlassCol = _GlassTint.rgb * (0.35h + fresnel * 0.95h) * (lightAccum * 0.55h + 0.18h);
                 half cleanAlpha = saturate(_GlassTint.a + fresnel * 0.09h);
 
-                half3 finalRGB = lerp(cleanGlassCol, snowLit, saturate(snowCoverage * 1.4h));
-                half finalAlpha = saturate(lerp(cleanAlpha, 0.84h, snowCoverage));
+                half3 finalRGB = lerp(cleanGlassCol, snowLit, saturate(snowCoverage * 1.35h));
+                half finalAlpha = saturate(lerp(cleanAlpha, 0.64h, snowCoverage));
 
                 return half4(finalRGB, finalAlpha);
             }
