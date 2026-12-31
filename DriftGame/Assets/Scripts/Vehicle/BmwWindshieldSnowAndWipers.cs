@@ -365,8 +365,23 @@ namespace DriftGame.Vehicle
             rendsOut.Add(mr);
         }
 
+        private void EnsureSnowMaskReady()
+        {
+            int expected = MaskW * MaskH;
+            if (snowMaskTex != null && maskFloat != null && maskFloat.Length == expected
+                && maskBytes != null && maskBytes.Length == expected
+                && flakeSeed != null && flakeSeed.Length == expected)
+                return;
+
+            if (snowMaskTex != null) Destroy(snowMaskTex);
+            InitSnowMaskTexture();
+            if (frontGlassMat != null)
+                frontGlassMat.SetTexture(SnowMaskTexId, snowMaskTex);
+        }
+
         private void Update()
         {
+            EnsureSnowMaskReady();
             float dt = Time.deltaTime;
             if (WiperToastTimer > 0f)
                 WiperToastTimer = Mathf.Max(0f, WiperToastTimer - dt);
@@ -522,12 +537,15 @@ namespace DriftGame.Vehicle
 
             const float angPad = 0.045f;
 
+            int totalLen = maskFloat.Length;
             for (int y = 0; y < MaskH; y++)
             {
                 float v = (y + 0.5f) / MaskH;
                 int row = y * MaskW;
                 for (int x = 0; x < MaskW; x++)
                 {
+                    int idx = row + x;
+                    if (idx >= totalLen) return;
                     float u = (x + 0.5f) / MaskW;
                     float wL = EvaluateBladeSweepSoft(u, v, LeftPivotUV, LeftBladeInnerUV, LeftBladeLenUV, leftAngMin - angPad, leftAngMax + angPad);
                     float wR = EvaluateBladeSweepSoft(u, v, RightPivotUV, RightBladeInnerUV, RightBladeLenUV, rightAngMin - angPad, rightAngMax + angPad);
@@ -535,7 +553,7 @@ namespace DriftGame.Vehicle
                     if (wipeStrength > 0.001f)
                     {
                         // Soft feathered wipe leaves crisp clean glass inside arc & smooth frosted fade at edges!
-                        maskFloat[row + x] *= Mathf.Lerp(1f, 0.04f, wipeStrength);
+                        maskFloat[idx] *= Mathf.Lerp(1f, 0.04f, wipeStrength);
                     }
                 }
             }
