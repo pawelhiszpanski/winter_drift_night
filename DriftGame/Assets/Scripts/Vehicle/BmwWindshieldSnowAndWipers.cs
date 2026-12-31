@@ -44,23 +44,22 @@ namespace DriftGame.Vehicle
         private readonly List<Material> sideGlassMats = new List<Material>(2);
         private Renderer[] wiperRenderers;
 
-        // Real LHD BMW M5 F10 overlapping tandem wiper geometry in normalized windshield UV [0..1] x [0..1]:
-        // Windshield true slant aspect ratio is slantHeight / width = 0.738m / 1.42m = 0.52.
-        // Driver blade (pivot u=0.055, len=0.485, 2..87 deg) & overlapping center-pivot passenger blade
-        // (pivot u=0.465, len=0.455, 2..104 deg) create the iconic double-dome cleared view with unmistakable
-        // unwiped snowy areas: left A-pillar margin, lower-left pivot pocket, top-center V-notch behind the
-        // rear-view mirror, wide upper-right corner, and tiny bottom-center wedge — with zero gap in the middle!
+        // Exact BMW M5 F10 overlapping wiper arc geometry calibrated directly from CockpitEyeAnchor perspective:
+        // - Left (driver) blade: straight strip parallel to left A-pillar all the way down to bottom cowl (inner=0.02),
+        //   arching high & wide across driver view (v ~ 0.82) and sweeping smoothly down toward center mirror!
+        // - Right (passenger) blade: blends seamlessly at center saddle (v ~ 0.64 under mirror) and loops cleanly
+        //   around the right side next to the hanging pine tree, leaving wide wet/snowy upper & right corners!
         private const float GlassAspectV = 0.52f;
-        private static readonly Vector2 LeftPivotUV = new Vector2(0.055f, -0.055f);
-        private static readonly Vector2 RightPivotUV = new Vector2(0.465f, -0.055f);
-        private const float LeftBladeLenUV = 0.485f;
-        private const float RightBladeLenUV = 0.455f;
-        private const float LeftBladeInnerUV = 0.080f;
-        private const float RightBladeInnerUV = 0.085f;
+        private static readonly Vector2 LeftPivotUV = new Vector2(0.088f, -0.085f);
+        private static readonly Vector2 RightPivotUV = new Vector2(0.495f, -0.085f);
+        private const float LeftBladeLenUV = 0.468f;
+        private const float RightBladeLenUV = 0.382f;
+        private const float LeftBladeInnerUV = 0.020f;
+        private const float RightBladeInnerUV = 0.020f;
         private const float LeftStartDeg = 2f;
         private const float LeftEndDeg = 87f;
         private const float RightStartDeg = 2f;
-        private const float RightEndDeg = 104f;
+        private const float RightEndDeg = 114f;
 
         // 3D animated wiper transforms fitted onto the windshield surface
         private Transform leftWiperPivot;
@@ -89,6 +88,11 @@ namespace DriftGame.Vehicle
         private static readonly int SideSnowAmountId = Shader.PropertyToID("_SideSnowAmount");
         private static readonly int StreakOffsetId = Shader.PropertyToID("_StreakOffset");
         private static readonly int SpeedNormId = Shader.PropertyToID("_SpeedNorm");
+        private static readonly int LeftWiperParamsId = Shader.PropertyToID("_LeftWiperParams");
+        private static readonly int RightWiperParamsId = Shader.PropertyToID("_RightWiperParams");
+        private static readonly int WiperStreakStrengthId = Shader.PropertyToID("_WiperStreakStrength");
+
+        private float wiperStreakVisibility = 0.58f;
 
         private void Start()
         {
@@ -171,6 +175,9 @@ namespace DriftGame.Vehicle
                 frontGlassMat = new Material(snowGlassShader) { name = "BMW_WindshieldSnow_Mat" };
                 frontGlassMat.SetTexture(SnowMaskTexId, snowMaskTex);
                 frontGlassMat.SetFloat(IsSideWindowId, 0f);
+                frontGlassMat.SetVector(LeftWiperParamsId, new Vector4(LeftPivotUV.x, LeftPivotUV.y, LeftBladeLenUV, LeftEndDeg * Mathf.Deg2Rad));
+                frontGlassMat.SetVector(RightWiperParamsId, new Vector4(RightPivotUV.x, RightPivotUV.y, RightBladeLenUV, RightEndDeg * Mathf.Deg2Rad));
+                frontGlassMat.SetFloat(WiperStreakStrengthId, wiperStreakVisibility);
                 ConfigureGlassObjectSpaceProjection(frontGlass, frontGlassMat, isSideWindow: false);
                 frontGlass.sharedMaterial = frontGlassMat;
 
@@ -452,12 +459,14 @@ namespace DriftGame.Vehicle
             float snowbankBoost = car != null ? car.SnowbankImpactIntensity * (speedKmh > 10f ? 0.42f : 0f) : 0f;
             float driftSprayBoost = (car != null && car.IsDrifting) ? car.RearSlipIntensity * 0.06f : 0f;
 
-            // Update shader dynamic streak scrolling & speed factor on BOTH windshield and side windows!
+            // Update shader dynamic streak scrolling, wiper micro-streak sheen & speed factor on BOTH windshield and side windows!
             streakScroll += dt * (0.15f + speedNorm * 1.45f);
+            wiperStreakVisibility = Mathf.Lerp(wiperStreakVisibility, 0.42f, 1f - Mathf.Exp(-0.35f * dt));
             if (frontGlassMat != null)
             {
                 frontGlassMat.SetFloat(StreakOffsetId, streakScroll);
                 frontGlassMat.SetFloat(SpeedNormId, speedNorm);
+                frontGlassMat.SetFloat(WiperStreakStrengthId, wiperStreakVisibility);
             }
             for (int i = 0; i < sideGlassMats.Count; i++)
             {
@@ -489,6 +498,7 @@ namespace DriftGame.Vehicle
             if (Mathf.Abs(wiperT - prevWiperT) > 0.0005f)
             {
                 WipeSnowMaskBetween(prevWiperT, wiperT);
+                wiperStreakVisibility = Mathf.Min(0.82f, wiperStreakVisibility + Mathf.Abs(wiperT - prevWiperT) * 0.45f);
                 maskDirty = true;
             }
 
@@ -669,7 +679,7 @@ namespace DriftGame.Vehicle
 
             // Left vertical snow bank pushed against the upright driver wiper stop line along the A-pillar
             float stopRidge = 0f;
-            if (includeStopRidge && angMaxRad >= endAngRad - 0.06f && r >= 0.08f && r <= rMax + 0.014f)
+            if (includeStopRidge && angMaxRad >= endAngRad - 0.06f && r >= 0.02f && r <= rMax + 0.014f)
             {
                 float dAng = (ang - (endAngRad + 0.022f)) / 0.026f;
                 if (Mathf.Abs(dAng) < 1f)
