@@ -57,24 +57,24 @@ namespace DriftGame.Vehicle
             public int activeCount;
         }
 
-        private readonly WheelTrackState[] states = new WheelTrackState[WheelCount];
+        private WheelTrackState[] states;
 
-        private GameObject tracksMeshGo;
-        private Mesh trackMesh;
-        private Material trackMat;
+        [System.NonSerialized] private GameObject tracksMeshGo;
+        [System.NonSerialized] private Mesh trackMesh;
+        [System.NonSerialized] private Material trackMat;
 
-        private Vector3[] vertices;
-        private Vector3[] normals;
-        private Vector4[] tangents;
-        private Vector2[] uvs;
-        private Color32[] colors;
-        private int[] indices;
+        [System.NonSerialized] private Vector3[] vertices;
+        [System.NonSerialized] private Vector3[] normals;
+        [System.NonSerialized] private Vector4[] tangents;
+        [System.NonSerialized] private Vector2[] uvs;
+        [System.NonSerialized] private Color32[] colors;
+        [System.NonSerialized] private int[] indices;
 
-        private readonly Vector3[] scratchRowVerts = new Vector3[Cols];
-        private readonly Vector3[] scratchRowNormals = new Vector3[Cols];
+        [System.NonSerialized] private Vector3[] scratchRowVerts;
+        [System.NonSerialized] private Vector3[] scratchRowNormals;
 
-        private bool meshDirty;
-        private bool initialized;
+        [System.NonSerialized] private bool meshDirty;
+        [System.NonSerialized] private bool initialized;
 
         private void Start()
         {
@@ -90,8 +90,8 @@ namespace DriftGame.Vehicle
 
         public void InitializeTireTracks()
         {
-            if (initialized) return;
-            initialized = true;
+            if (initialized && vertices != null && trackMesh != null && states != null && states.Length == WheelCount && states[0].prevRowVerts != null)
+                return;
 
             if (car == null) car = GetComponent<BmwSnowDriftController>();
 
@@ -103,11 +103,22 @@ namespace DriftGame.Vehicle
                 return;
             }
 
+            // Clean up any stale mesh/world holder left over from an Editor Play-Mode hot-reload
+            if (trackMesh != null) Destroy(trackMesh);
+            if (trackMat != null) Destroy(trackMat);
+            if (tracksMeshGo != null) Destroy(tracksMeshGo);
+            var staleWorld = GameObject.Find("BMW_SnowTireTracks_World");
+            if (staleWorld != null) Destroy(staleWorld);
+
+            states = new WheelTrackState[WheelCount];
             for (int w = 0; w < WheelCount; w++)
             {
                 states[w].prevRowVerts = new Vector3[Cols];
                 states[w].prevRowNormals = new Vector3[Cols];
             }
+            scratchRowVerts = new Vector3[Cols];
+            scratchRowNormals = new Vector3[Cols];
+            initialized = true;
 
             int vCount = TotalSegs * VertsPerSeg;
             vertices = new Vector3[vCount];
@@ -174,7 +185,16 @@ namespace DriftGame.Vehicle
 
         private void LateUpdate()
         {
-            if (!initialized || car == null || car.wheels == null) return;
+            if (!initialized || vertices == null || trackMesh == null || states == null
+                || states.Length < WheelCount || states[0].prevRowVerts == null || scratchRowVerts == null)
+            {
+                initialized = false;
+                InitializeTireTracks();
+                if (!initialized) return;
+            }
+
+            if (car == null) car = GetComponent<BmwSnowDriftController>();
+            if (car == null || car.wheels == null) return;
 
             int count = Mathf.Min(WheelCount, car.wheels.Length);
             for (int i = 0; i < count; i++)

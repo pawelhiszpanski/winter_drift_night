@@ -31,20 +31,20 @@ namespace DriftGame.Vehicle
         private const int HudW = 512;
         private const int HudH = 224;
 
-        private Texture2D tellTaleTex;
-        private Color32[] tellTalePixels;
-        private Material tellTaleMat;
-        private Renderer tellTaleRenderer;
+        [System.NonSerialized] private Texture2D tellTaleTex;
+        [System.NonSerialized] private Color32[] tellTalePixels;
+        [System.NonSerialized] private Material tellTaleMat;
+        [System.NonSerialized] private Renderer tellTaleRenderer;
 
-        private Texture2D hudTex;
-        private Color32[] hudPixels;
-        private Material hudMat;
-        private Renderer hudRenderer;
+        [System.NonSerialized] private Texture2D hudTex;
+        [System.NonSerialized] private Color32[] hudPixels;
+        [System.NonSerialized] private Material hudMat;
+        [System.NonSerialized] private Renderer hudRenderer;
 
-        private float redrawTimer;
-        private int lastTellTaleHash = int.MinValue;
-        private int lastHudHash = int.MinValue;
-        private bool initialized;
+        [System.NonSerialized] private float redrawTimer;
+        [System.NonSerialized] private int lastTellTaleHash = int.MinValue;
+        [System.NonSerialized] private int lastHudHash = int.MinValue;
+        [System.NonSerialized] private bool initialized;
 
         public Renderer ClusterRenderer => tellTaleRenderer;
         public Renderer HudRenderer => hudRenderer;
@@ -255,6 +255,11 @@ namespace DriftGame.Vehicle
 
         private void LateUpdate()
         {
+            if (!initialized || hudPixels == null || tellTalePixels == null)
+            {
+                initialized = false;
+                InitializeHudAndCluster();
+            }
             if (!initialized || car == null) return;
 
             float dt = Time.deltaTime;
