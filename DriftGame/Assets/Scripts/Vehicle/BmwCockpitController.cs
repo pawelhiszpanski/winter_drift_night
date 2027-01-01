@@ -106,6 +106,7 @@ namespace DriftGame.Vehicle
         private DriftGame.Environment.WinterAtmosphereAndClipZones atmosphereAndClipZones;
         private DriftGame.Environment.BmwBlackIceSystem blackIceSystem;
         private BmwFrostAndBankScuffs frostAndBankScuffs;
+        private BmwGamepadHaptics gamepadHaptics;
         private DriftGame.Environment.SnowfallFollowCamera snowfallRig;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
@@ -234,6 +235,15 @@ namespace DriftGame.Vehicle
                 frostAndBankScuffs.car = car;
             }
             frostAndBankScuffs.InitializeFrostAndScuffs();
+
+            // Auto-attach Feature #7: Xbox / PlayStation DualSense dual-motor haptic rumble
+            gamepadHaptics = GetComponent<BmwGamepadHaptics>();
+            if (gamepadHaptics == null)
+            {
+                gamepadHaptics = gameObject.AddComponent<BmwGamepadHaptics>();
+                gamepadHaptics.car = car;
+                gamepadHaptics.exhaustEffects = exhaustEffects;
+            }
 
             snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
 
@@ -470,9 +480,15 @@ namespace DriftGame.Vehicle
                 DriftLookToastTimer = Mathf.Max(0f, DriftLookToastTimer - dt);
 
             var kb = Keyboard.current;
-            if (kb == null) return;
+            var pad = Gamepad.current;
 
-            if (kb.kKey.wasPressedThisFrame)
+            bool toggleDriftLook = kb != null && kb.kKey.wasPressedThisFrame;
+            bool switchCam = (kb != null && kb.cKey.wasPressedThisFrame)
+                || (pad != null && (car == null || !car.IsFailedOffTrack) && pad.buttonNorth.wasPressedThisFrame);
+            bool cycleLights = (kb != null && kb.lKey.wasPressedThisFrame)
+                || (pad != null && pad.dpad.up.wasPressedThisFrame);
+
+            if (toggleDriftLook)
             {
                 driftLookEnabled = !driftLookEnabled;
                 DriftLookToastText = driftLookEnabled
@@ -481,7 +497,7 @@ namespace DriftGame.Vehicle
                 DriftLookToastTimer = 2.2f;
             }
 
-            if (kb.cKey.wasPressedThisFrame)
+            if (switchCam)
             {
                 cameraMode = (cameraMode + 1) % 3;
                 mouseLookYaw = 0f;
@@ -494,7 +510,7 @@ namespace DriftGame.Vehicle
                 ApplyMotionVectorModesForCamera();
             }
 
-            if (kb.lKey.wasPressedThisFrame)
+            if (cycleLights)
             {
                 headlightMode = (headlightMode + 1) % 3;
                 ApplyHeadlightMode();
@@ -508,7 +524,7 @@ namespace DriftGame.Vehicle
             }
 
             // Optional fine seat adjustment inside cockpit: [ / ] height
-            if (cameraMode == 0)
+            if (cameraMode == 0 && kb != null)
             {
                 if (kb.rightBracketKey.isPressed) seatUserAdjust.y = Mathf.Clamp(seatUserAdjust.y + 0.08f * dt, -0.08f, 0.10f);
                 if (kb.leftBracketKey.isPressed) seatUserAdjust.y = Mathf.Clamp(seatUserAdjust.y - 0.08f * dt, -0.08f, 0.10f);
@@ -518,9 +534,12 @@ namespace DriftGame.Vehicle
         private void UpdateMouseLook(float dt)
         {
             var mouse = Mouse.current;
-            isMouseLooking = mouse != null && mouse.leftButton.isPressed;
+            var pad = Gamepad.current;
+            Vector2 rightStick = pad != null ? pad.rightStick.ReadValue() : Vector2.zero;
+            bool padLooking = rightStick.sqrMagnitude > 0.022f; // 0.15 radial deadzone
+            isMouseLooking = (mouse != null && mouse.leftButton.isPressed) || padLooking;
 
-            if (isMouseLooking)
+            if (mouse != null && mouse.leftButton.isPressed)
             {
                 Vector2 delta = mouse.delta.ReadValue();
                 mouseLookYaw += delta.x * mouseLookSensitivity;
@@ -528,7 +547,6 @@ namespace DriftGame.Vehicle
 
                 if (cameraMode == 0)
                 {
-                    // Cockpit head turn: look out side windows, left/right mirrors, CarPlay, and gauges
                     mouseLookYaw = Mathf.Clamp(mouseLookYaw, -105f, 105f);
                     mouseLookPitch = Mathf.Clamp(mouseLookPitch, -28f, 34f);
                 }
@@ -539,14 +557,22 @@ namespace DriftGame.Vehicle
                 }
                 else
                 {
-                    // Chase exterior full 360-degree orbit around BMW (kept above ground!)
                     mouseLookYaw = Mathf.Repeat(mouseLookYaw + 180f, 360f) - 180f;
                     mouseLookPitch = Mathf.Clamp(mouseLookPitch, -8f, 44f);
                 }
             }
+            else if (padLooking)
+            {
+                // Smooth proportional right-stick look in cockpit / exterior orbit (returns cleanly when released!)
+                float targetYaw = cameraMode == 2 ? rightStick.x * 165f : rightStick.x * 95f;
+                float targetPitch = cameraMode == 2 ? Mathf.Clamp(-rightStick.y * 28f, -6f, 36f) : Mathf.Clamp(-rightStick.y * 24f, -22f, 28f);
+                float stickLerp = 1f - Mathf.Exp(-10.5f * dt);
+                mouseLookYaw = Mathf.Lerp(mouseLookYaw, targetYaw, stickLerp);
+                mouseLookPitch = Mathf.Lerp(mouseLookPitch, targetPitch, stickLerp);
+            }
             else
             {
-                // Smoothly return head / exterior orbit back to default position when Left Mouse Button is released!
+                // Smoothly return head / exterior orbit back to default position when LMB & Right Stick are released!
                 float returnLerp = 1f - Mathf.Exp(-mouseLookReturnSpeed * dt);
                 mouseLookYaw = Mathf.Lerp(mouseLookYaw, 0f, returnLerp);
                 mouseLookPitch = Mathf.Lerp(mouseLookPitch, 0f, returnLerp);

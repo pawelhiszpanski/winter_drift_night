@@ -30,6 +30,8 @@ namespace DriftGame.Vehicle
         private int activeFlameMask;
         private bool initialized;
 
+        public float ActiveFlamePulse { get; private set; }
+
         private void Start()
         {
             InitializeExhaustEffects();
@@ -200,6 +202,7 @@ namespace DriftGame.Vehicle
             {
                 flameTimer = Mathf.Max(0f, flameTimer - dt);
                 float t = flameDuration > 0.001f ? Mathf.Clamp01(flameTimer / flameDuration) : 0f;
+                ActiveFlamePulse = t;
                 float flicker = t * (0.78f + 0.22f * Mathf.Sin(Time.time * 185f));
                 bool activeNow = t > 0.06f;
 
@@ -227,6 +230,7 @@ namespace DriftGame.Vehicle
             }
             else if ((leftBackfireLight != null && leftBackfireLight.enabled) || (rightBackfireLight != null && rightBackfireLight.enabled))
             {
+                ActiveFlamePulse = 0f;
                 if (leftBackfireLight != null) { leftBackfireLight.enabled = false; leftBackfireLight.intensity = 0f; }
                 if (rightBackfireLight != null) { rightBackfireLight.enabled = false; rightBackfireLight.intensity = 0f; }
                 for (int i = 0; i < flameRenderers.Count; i++)

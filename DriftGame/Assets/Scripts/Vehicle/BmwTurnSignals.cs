@@ -315,9 +315,14 @@ namespace DriftGame.Vehicle
                 SignalToastTimer = Mathf.Max(0f, SignalToastTimer - dt);
 
             var kb = Keyboard.current;
-            if (kb != null)
+            var pad = Gamepad.current;
+            bool pressHazard = (kb != null && kb.hKey.wasPressedThisFrame) || (pad != null && pad.dpad.down.wasPressedThisFrame);
+            bool pressLeft = (kb != null && kb.commaKey.wasPressedThisFrame) || (pad != null && pad.dpad.left.wasPressedThisFrame);
+            bool pressRight = (kb != null && kb.periodKey.wasPressedThisFrame) || (pad != null && pad.dpad.right.wasPressedThisFrame);
+
+            if (Time.timeScale > 0.01f)
             {
-                if (kb.hKey.wasPressedThisFrame)
+                if (pressHazard)
                 {
                     hazardOn = !hazardOn;
                     if (hazardOn)
@@ -329,7 +334,7 @@ namespace DriftGame.Vehicle
                     SignalToastText = hazardOn ? "ŚWIATŁA AWARYJNE: WŁĄCZONE  [H]" : "ŚWIATŁA AWARYJNE: WYŁĄCZONE";
                     SignalToastTimer = 2.2f;
                 }
-                else if (kb.commaKey.wasPressedThisFrame)
+                else if (pressLeft)
                 {
                     hazardOn = false;
                     singleDir = (singleDir == -1) ? 0 : -1;
@@ -339,7 +344,7 @@ namespace DriftGame.Vehicle
                     SignalToastText = singleDir < 0 ? "KIERUNKOWSKAZ: LEWY  [,]" : "KIERUNKOWSKAZY: WYŁĄCZONE";
                     SignalToastTimer = 1.8f;
                 }
-                else if (kb.periodKey.wasPressedThisFrame)
+                else if (pressRight)
                 {
                     hazardOn = false;
                     singleDir = (singleDir == 1) ? 0 : 1;

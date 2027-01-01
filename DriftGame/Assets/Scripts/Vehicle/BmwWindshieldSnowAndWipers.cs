@@ -415,10 +415,14 @@ namespace DriftGame.Vehicle
                 WiperToastTimer = Mathf.Max(0f, WiperToastTimer - dt);
 
             var kb = Keyboard.current;
-            if (kb != null)
+            var pad = Gamepad.current;
+            bool pressOffToggle = kb != null && kb.bKey.wasPressedThisFrame;
+            bool pressCycle = (kb != null && kb.vKey.wasPressedThisFrame) || (pad != null && pad.leftStickButton.wasPressedThisFrame);
+
+            if (Time.timeScale > 0.01f)
             {
                 // [B] Instant one-press Wipers OFF / ON toggle!
-                if (kb.bKey.wasPressedThisFrame)
+                if (pressOffToggle)
                 {
                     if (currentMode != WiperMode.Off)
                     {
@@ -435,8 +439,8 @@ namespace DriftGame.Vehicle
                     }
                     WiperToastTimer = 2.6f;
                 }
-                // [V] Cycle wiper modes: Off -> Intermittent -> Low -> High -> Off
-                else if (kb.vKey.wasPressedThisFrame)
+                // [V] or Pad L3: Cycle wiper modes: Off -> Intermittent -> Low -> High -> Off
+                else if (pressCycle)
                 {
                     currentMode = currentMode switch
                     {

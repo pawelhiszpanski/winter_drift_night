@@ -176,6 +176,8 @@ namespace DriftGame.Vehicle
         public bool EngineRunning { get; private set; } = true;
         public bool IsCrankingStarter { get; private set; }
         public bool IsOnBlackIce { get; private set; }
+        public bool IsAbsPulsing { get; private set; }
+        public bool IsUsingAnalogGamepad { get; private set; }
         /// <summary>0..1 animated BMW M5 F10 needle sweep pulse on ignition ON (0 -> 1 -> 0).</summary>
         public float GaugeSweep01 { get; private set; }
         public float ThrottleInput { get; private set; }
@@ -391,19 +393,36 @@ namespace DriftGame.Vehicle
                     ToggleEngineIgnition();
             }
 
+            bool usingPadSteer = false;
             var pad = Gamepad.current;
             if (pad != null)
             {
-                rawThrottle = Mathf.Max(rawThrottle, pad.rightTrigger.ReadValue());
-                rawBrake = Mathf.Max(rawBrake, pad.leftTrigger.ReadValue());
+                // Progressive analog triggers with fine deadzone for buttery mid-drift throttle & trail-brake feathering!
+                float padGas = Mathf.InverseLerp(0.03f, 0.98f, pad.rightTrigger.ReadValue());
+                float padBrake = Mathf.InverseLerp(0.03f, 0.98f, pad.leftTrigger.ReadValue());
+                if (padGas > 0f) rawThrottle = Mathf.Max(rawThrottle, Mathf.Pow(padGas, 1.30f));
+                if (padBrake > 0f) rawBrake = Mathf.Max(rawBrake, Mathf.Pow(padBrake, 1.25f));
+
+                // Progressive sim-racer non-linear analog stick steering curve (crisp center precision + full 56-deg lock!)
                 float stickX = pad.leftStick.x.ReadValue();
-                if (Mathf.Abs(stickX) > 0.08f) rawSteer = stickX;
+                float absStick = Mathf.Abs(stickX);
+                if (absStick > 0.08f)
+                {
+                    float norm = Mathf.InverseLerp(0.08f, 0.98f, absStick);
+                    float curved = 0.42f * norm + 0.58f * Mathf.Pow(norm, 2.2f);
+                    rawSteer = Mathf.Sign(stickX) * Mathf.Clamp01(curved);
+                    usingPadSteer = true;
+                }
+
                 handbrake |= pad.buttonSouth.isPressed;
                 clutch |= pad.leftShoulder.isPressed;
-                resetPressed |= pad.buttonNorth.wasPressedThisFrame || (IsFailedOffTrack && pad.startButton.wasPressedThisFrame);
+                resetPressed |= pad.selectButton.wasPressedThisFrame || (IsFailedOffTrack && (pad.buttonNorth.wasPressedThisFrame || pad.buttonSouth.wasPressedThisFrame));
                 shiftUpPressed |= pad.rightShoulder.wasPressedThisFrame;
                 shiftDownPressed |= pad.buttonWest.wasPressedThisFrame;
+                if (pad.rightStickButton.wasPressedThisFrame)
+                    ToggleEngineIgnition();
             }
+            IsUsingAnalogGamepad = usingPadSteer;
 
             if (toggleTransPressed)
             {
@@ -477,10 +496,18 @@ namespace DriftGame.Vehicle
             ClutchPressed = clutch;
             RawSteerInput = Mathf.Clamp(rawSteer, -1f, 1f);
 
-            // Smooth digital A/D steer ramp scaled cleanly by [ESC] Steering Sensitivity slider!
+            // Analog gamepad thumbstick tracks directly & crisply; digital A/D keys use smooth anti-jerk ramp!
             float sens = Mathf.Clamp(steeringSensitivity, 0.5f, 1.8f);
-            float rampRate = (Mathf.Abs(RawSteerInput) > 0.05f ? 11.5f : 14.5f) * sens;
-            smoothedManualSteer = Mathf.MoveTowards(smoothedManualSteer, RawSteerInput, rampRate * dt);
+            if (usingPadSteer)
+            {
+                float analogRate = 22f * Mathf.Lerp(0.85f, 1.25f, Mathf.InverseLerp(0.5f, 1.8f, sens));
+                smoothedManualSteer = Mathf.Lerp(smoothedManualSteer, RawSteerInput, 1f - Mathf.Exp(-analogRate * dt));
+            }
+            else
+            {
+                float rampRate = (Mathf.Abs(RawSteerInput) > 0.05f ? 11.5f : 14.5f) * sens;
+                smoothedManualSteer = Mathf.MoveTowards(smoothedManualSteer, RawSteerInput, rampRate * dt);
+            }
 
             UpdateDriftSteeringRack(dt);
         }
@@ -739,6 +766,7 @@ namespace DriftGame.Vehicle
             float sumRearLatSlip = 0f;
             int rearGrounded = 0;
             float maxBlackIceFrame = 0f;
+            bool absPulsedFrame = false;
 
             if (blackIceSystem == null)
                 blackIceSystem = FindFirstObjectByType<BmwBlackIceSystem>();
@@ -827,7 +855,10 @@ namespace DriftGame.Vehicle
                 {
                     float targetAbsOmega = (vLong / w.tireRadius) * 0.84f;
                     if (Mathf.Sign(w.angularVel) == Mathf.Sign(vLong) && Mathf.Abs(w.angularVel) < Mathf.Abs(targetAbsOmega))
+                    {
                         brakeTorque *= 0.25f;
+                        absPulsedFrame = true;
+                    }
                 }
                 w.appliedBrakeTorqueNm = brakeTorque + (lockRearHandbrake ? handbrakeLockTorqueNm * 0.35f : 0f);
 
@@ -1090,8 +1121,9 @@ namespace DriftGame.Vehicle
                 }
             }
 
-            // 8. Live drift, black-ice & wheelspin telemetry
+            // 8. Live drift, black-ice, ABS & wheelspin telemetry
             IsOnBlackIce = maxBlackIceFrame > 0.22f;
+            IsAbsPulsing = absPulsedFrame;
             IsDrifting = groundedCount >= 2 && SpeedKmh > 18f && Mathf.Abs(DriftAngleDeg) > 10f && !IsFailedOffTrack;
             float avgSpin = rearGrounded > 0 ? sumRearSpinRatio / rearGrounded : 0f;
             float avgLatSlipDeg = rearGrounded > 0 ? (sumRearLatSlip / rearGrounded) * Mathf.Rad2Deg : 0f;

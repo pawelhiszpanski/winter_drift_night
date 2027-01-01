@@ -51,6 +51,7 @@ namespace DriftGame.UI
         private BmwMViewHudAndCluster mViewHud;
         private ProceduralCarAudio carAudio;
         private BmwFrostAndBankScuffs frostAndScuffs;
+        private BmwGamepadHaptics gamepadHaptics;
         private DriftGame.Environment.WinterAtmosphereAndClipZones clipZones;
         private DriftGame.Environment.SnowfallFollowCamera snowfallRig;
         private GUIStyle failureBoxStyle;
@@ -78,6 +79,7 @@ namespace DriftGame.UI
                 mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
                 carAudio = car.GetComponent<ProceduralCarAudio>();
                 frostAndScuffs = car.GetComponent<BmwFrostAndBankScuffs>();
+                gamepadHaptics = car.GetComponent<BmwGamepadHaptics>();
                 clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
             snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
@@ -105,17 +107,16 @@ namespace DriftGame.UI
                 startupHintTimer -= Time.deltaTime;
 
             var kb = Keyboard.current;
-            if (kb != null)
+            var pad = Gamepad.current;
+            if ((kb != null && kb.escapeKey.wasPressedThisFrame) || (pad != null && pad.startButton.wasPressedThisFrame))
+                SetPauseMenuOpen(!showPauseMenu);
+
+            if (kb != null && !showPauseMenu)
             {
-                if (kb.escapeKey.wasPressedThisFrame)
-                    SetPauseMenuOpen(!showPauseMenu);
-                if (!showPauseMenu)
-                {
-                    if (kb.f1Key.wasPressedThisFrame)
-                        showEffectsInspector = !showEffectsInspector;
-                    if (kb.tabKey.wasPressedThisFrame)
-                        showRunHud = !showRunHud;
-                }
+                if (kb.f1Key.wasPressedThisFrame)
+                    showEffectsInspector = !showEffectsInspector;
+                if (kb.tabKey.wasPressedThisFrame)
+                    showRunHud = !showRunHud;
             }
         }
 
@@ -236,6 +237,7 @@ namespace DriftGame.UI
                 if (mViewHud == null) mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
                 if (carAudio == null) carAudio = car.GetComponent<ProceduralCarAudio>();
                 if (frostAndScuffs == null) frostAndScuffs = car.GetComponent<BmwFrostAndBankScuffs>();
+                if (gamepadHaptics == null) gamepadHaptics = car.GetComponent<BmwGamepadHaptics>();
                 if (clipZones == null) clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
             if (snowfallRig == null) snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
@@ -335,8 +337,8 @@ namespace DriftGame.UI
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
             GUI.color = prevCol;
 
-            float w = Mathf.Min(680f, Screen.width - 40f);
-            float h = Mathf.Min(560f, Screen.height - 40f);
+            float w = Mathf.Min(710f, Screen.width - 40f);
+            float h = Mathf.Min(610f, Screen.height - 32f);
             Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
 
             Color prevBg = GUI.backgroundColor;
@@ -375,12 +377,24 @@ namespace DriftGame.UI
 
             if (car != null)
             {
-                GUILayout.Label($"Czułość kierownicy: {car.steeringSensitivity:0.00}×", pauseKeyStyle);
+                GUILayout.Label($"Czułość kierownicy / gałki: {car.steeringSensitivity:0.00}×", pauseKeyStyle);
                 float newSens = GUILayout.HorizontalSlider(car.steeringSensitivity, 0.55f, 1.65f);
                 if (Mathf.Abs(newSens - car.steeringSensitivity) > 0.001f)
                 {
                     car.steeringSensitivity = newSens;
                     PlayerPrefs.SetFloat("BMW_WinterDrift_SteerSens", newSens);
+                }
+            }
+
+            if (gamepadHaptics != null)
+            {
+                string padInfo = gamepadHaptics.IsPadConnected ? gamepadHaptics.ConnectedPadName : "nie wykryto";
+                GUILayout.Label($"Wibracje pada ({padInfo}): {Mathf.RoundToInt(gamepadHaptics.rumbleStrength * 100f)}%", pauseKeyStyle);
+                float newRumble = GUILayout.HorizontalSlider(gamepadHaptics.rumbleStrength, 0f, 1.5f);
+                if (Mathf.Abs(newRumble - gamepadHaptics.rumbleStrength) > 0.001f)
+                {
+                    gamepadHaptics.rumbleStrength = newRumble;
+                    PlayerPrefs.SetFloat("BMW_WinterDrift_Rumble", newRumble);
                 }
             }
 
@@ -475,6 +489,14 @@ namespace DriftGame.UI
             GUILayout.Label("C  —  Kamera (Kokpit / Maska / Zewn.)", pauseKeyStyle);
             GUILayout.Label("TAB  —  Panel wyniku i czasu", pauseKeyStyle);
             GUILayout.Label("R  —  Powrót na drogę  |  F1 — 12 efektów", pauseKeyStyle);
+            GUILayout.Space(8f);
+            GUILayout.Label("PAD (XBOX / DUALSENSE)", pauseSectionStyle);
+            GUILayout.Label("RT / LT  —  Płynny gaz / Hamulec i wsteczny", pauseKeyStyle);
+            GUILayout.Label("Lewa / Prawa gałka  —  Skręt / Rozglądanie", pauseKeyStyle);
+            GUILayout.Label("A (×) / LB (L1)  —  Ręczny / Clutch Kick", pauseKeyStyle);
+            GUILayout.Label("X / RB  —  Bieg niżej / wyżej (Manual)", pauseKeyStyle);
+            GUILayout.Label("Y (△) / D-Pad  —  Kamera / Światła i kierunki", pauseKeyStyle);
+            GUILayout.Label("L3 / R3 / Start  —  Wycieraczki / V8 / Menu", pauseKeyStyle);
             GUILayout.EndVertical();
 
             GUILayout.EndHorizontal();
