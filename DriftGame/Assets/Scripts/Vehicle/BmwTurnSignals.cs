@@ -9,10 +9,12 @@ namespace DriftGame.Vehicle
     /// <summary>
     /// Authentic BMW M5 F10 turn signals & hazard warning system:
     /// - [H] toggles Hazard Warning Lights (all 4 corners + wing-mirror repeaters + pulsing red dash triangle),
-    /// - [,] (<) toggles Left Turn Signal (auto-cancels cleanly after completing a left turn!),
-    /// - [.] (>) toggles Right Turn Signal (auto-cancels cleanly after completing a right turn!),
-    /// - Drives the actual modeled side-mirror LED strips, front/rear amber corner bulbs, subtle exterior
-    ///   amber snow-bounce point lights, cluster green arrows, and cockpit flasher relay audio clicks!
+    /// - [,] (&lt;) toggles Left Turn Signal (auto-cancels cleanly after completing a left turn!),
+    /// - [.] (&gt;) toggles Right Turn Signal (auto-cancels cleanly after completing a right turn!),
+    /// - Extracts the exact curved OEM upper-brow contour of both symmetric BMW F10 rear taillights
+    ///   (glassLTL_detail_glass_red / glassRTL_detail_glass_red) and outer front headlight amber reflectors,
+    ///   hiding the indicator overlays completely when OFF (zero dark artifacts or protruding bars) and
+    ///   casting a subtle, realistic low-intensity amber glint when ON.
     /// </summary>
     [DefaultExecutionOrder(94)]
     public sealed class BmwTurnSignals : MonoBehaviour
@@ -25,13 +27,16 @@ namespace DriftGame.Vehicle
 
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
         private static readonly int HazardPulseGlobalId = Shader.PropertyToID("_BmwHazardPulse");
-        private static readonly Color ActiveAmberEmission = new Color(3.4f, 0.96f, 0.025f, 1f);
+        private static readonly Color ActiveAmberEmission = new Color(2.55f, 0.82f, 0.02f, 1f);
         private static readonly Color OffBulbEmission = new Color(0.002f, 0.001f, 0f, 1f);
 
         private Material leftAmberMat;
         private Material rightAmberMat;
+        private readonly List<MeshRenderer> leftOverlayRenderers = new List<MeshRenderer>(2);
+        private readonly List<MeshRenderer> rightOverlayRenderers = new List<MeshRenderer>(2);
         private readonly List<Light> leftPointLights = new List<Light>(2);
         private readonly List<Light> rightPointLights = new List<Light>(2);
+        private readonly List<Mesh> runtimeMeshes = new List<Mesh>(4);
 
         private bool hazardOn;
         private int singleDir; // -1 = left, 0 = none, +1 = right
@@ -45,7 +50,6 @@ namespace DriftGame.Vehicle
         public bool RightActive => hazardOn || singleDir > 0;
         public bool LeftBlinkOn { get; private set; }
         public bool RightBlinkOn { get; private set; }
-        /// <summary>Increments on each relay click transition (+1 = ON tick, -1 = OFF tock) for ProceduralCarAudio.</summary>
         public int RelayClickCounter { get; private set; }
         public bool LastClickWasOn { get; private set; }
         public string SignalToastText { get; private set; } = string.Empty;
@@ -61,6 +65,8 @@ namespace DriftGame.Vehicle
             Shader.SetGlobalFloat(HazardPulseGlobalId, 0f);
             if (leftAmberMat != null) Destroy(leftAmberMat);
             if (rightAmberMat != null) Destroy(rightAmberMat);
+            for (int i = 0; i < runtimeMeshes.Count; i++)
+                if (runtimeMeshes[i] != null) Destroy(runtimeMeshes[i]);
         }
 
         public void InitializeTurnSignals()
@@ -93,17 +99,20 @@ namespace DriftGame.Vehicle
                 {
                     r.sharedMaterial = rightAmberMat;
                 }
-                else if (n.Contains("headlightl_textured_reflector")) headL = r;
-                else if (n.Contains("headlightr_textured_reflector")) headR = r;
-                else if (n.Contains("taillightl_detail_glass_clear")) tailL = r;
-                else if (n.Contains("taillightr_detail_glass_clear")) tailR = r;
+                // Symmetric front outer amber corner reflectors!
+                else if (n.Contains("headlightl_reflector_") && !n.Contains("textured")) headL = r;
+                else if (n.Contains("headlightr_reflector_") && !n.Contains("textured")) headR = r;
+                // Symmetric outer red taillight lenses (extract exact TOP-EDGE amber LED strip!)
+                else if (n.Contains("glassltl_detail_glass_red")) tailL = r;
+                else if (n.Contains("glassrtl_detail_glass_red")) tailR = r;
             }
 
-            // Place crisp compact amber LED strips inside front outer headlight corners & rear outer taillights
-            MountIndicatorCluster(visualRoot, headL, new Vector3(-0.81f, 0.72f, 1.98f), isFront: true, isLeft: true, leftAmberMat, leftPointLights);
-            MountIndicatorCluster(visualRoot, headR, new Vector3( 0.81f, 0.72f, 1.98f), isFront: true, isLeft: false, rightAmberMat, rightPointLights);
-            MountIndicatorCluster(visualRoot, tailL, new Vector3(-0.74f, 0.84f, -2.31f), isFront: false, isLeft: true, leftAmberMat, leftPointLights);
-            MountIndicatorCluster(visualRoot, tailR, new Vector3( 0.74f, 0.84f, -2.31f), isFront: false, isLeft: false, rightAmberMat, rightPointLights);
+            // Build OEM-contoured curved amber LED overlays strictly on the TOP of both rear taillights
+            // and inside the outer corners of both front headlights (hidden completely when OFF!).
+            MountConformalIndicator(visualRoot, headL, isFront: true, isLeft: true, leftAmberMat, leftOverlayRenderers, leftPointLights);
+            MountConformalIndicator(visualRoot, headR, isFront: true, isLeft: false, rightAmberMat, rightOverlayRenderers, rightPointLights);
+            MountConformalIndicator(visualRoot, tailL, isFront: false, isLeft: true, leftAmberMat, leftOverlayRenderers, leftPointLights);
+            MountConformalIndicator(visualRoot, tailR, isFront: false, isLeft: false, rightAmberMat, rightOverlayRenderers, rightPointLights);
 
             ApplyOutputs(false, false);
         }
@@ -111,8 +120,8 @@ namespace DriftGame.Vehicle
         private Material CreateAmberLampMaterial(Shader urpLit, string matName)
         {
             var m = new Material(urpLit) { name = matName };
-            m.SetColor("_BaseColor", new Color(0.32f, 0.14f, 0.01f, 1f));
-            m.SetFloat("_Smoothness", 0.88f);
+            m.SetColor("_BaseColor", new Color(0.55f, 0.24f, 0.01f, 1f));
+            m.SetFloat("_Smoothness", 0.90f);
             m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
             m.EnableKeyword("_EMISSION");
             m.SetColor(EmissionColorId, OffBulbEmission);
@@ -120,56 +129,181 @@ namespace DriftGame.Vehicle
             return m;
         }
 
-        private void MountIndicatorCluster(
+        private void MountConformalIndicator(
             Transform visualRoot,
-            Renderer anchorRef,
-            Vector3 fallbackLocalPos,
+            Renderer sourceRenderer,
             bool isFront,
             bool isLeft,
             Material mat,
+            List<MeshRenderer> overlayList,
             List<Light> lightList)
         {
-            Vector3 localPos = fallbackLocalPos;
-            if (anchorRef != null)
+            Vector3 lightAnchorCarLocal = isFront
+                ? new Vector3(isLeft ? -0.80f : 0.80f, 0.72f, 1.94f)
+                : new Vector3(isLeft ? -0.71f : 0.71f, 0.92f, -2.35f);
+
+            Mesh slicedMesh = null;
+            if (sourceRenderer != null)
             {
-                Bounds b = anchorRef.bounds;
-                Vector3 c = transform.InverseTransformPoint(b.center);
-                Vector3 minL = transform.InverseTransformPoint(b.min);
-                Vector3 maxL = transform.InverseTransformPoint(b.max);
-                float outerX = isLeft ? Mathf.Min(minL.x, maxL.x) + 0.03f : Mathf.Max(minL.x, maxL.x) - 0.03f;
-                float faceZ = isFront ? Mathf.Max(minL.z, maxL.z) - 0.035f : Mathf.Min(minL.z, maxL.z) - 0.008f;
-                float yPos = isFront ? Mathf.Lerp(Mathf.Min(minL.y, maxL.y), Mathf.Max(minL.y, maxL.y), 0.72f) : c.y - 0.015f;
-                localPos = new Vector3(outerX, yPos, faceZ);
+                var mf = sourceRenderer.GetComponent<MeshFilter>();
+                if (mf != null && mf.sharedMesh != null && mf.sharedMesh.isReadable)
+                {
+                    // Rear BMW F10 turn signal = crisp upper strip (top 22% of the outer taillight lens!).
+                    // Front BMW F10 turn signal = upper-outer amber LED corner reflector!
+                    float yCutNorm = isFront ? 0.28f : 0.78f;
+                    float outwardOffset = isFront ? 0.0028f : 0.0026f;
+                    slicedMesh = BuildClippedTopBandMesh(visualRoot, sourceRenderer.transform, mf.sharedMesh, yCutNorm, outwardOffset, isFront, isLeft, out Vector3 centerVisLocal);
+                    if (slicedMesh != null)
+                    {
+                        runtimeMeshes.Add(slicedMesh);
+                        lightAnchorCarLocal = transform.InverseTransformPoint(visualRoot.TransformPoint(centerVisLocal));
+                    }
+                }
             }
 
-            // Sleek BMW F10 amber LED indicator bar
-            var led = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            led.name = $"BMW_TurnSignal_{(isFront ? "F" : "R")}_{(isLeft ? "L" : "R")}";
-            Destroy(led.GetComponent<Collider>());
-            led.transform.SetParent(visualRoot, false);
-            led.transform.localPosition = localPos;
-            led.transform.localRotation = Quaternion.Euler(0f, isLeft ? (isFront ? -26f : 18f) : (isFront ? 26f : -18f), 0f);
-            led.transform.localScale = isFront ? new Vector3(0.085f, 0.022f, 0.022f) : new Vector3(0.115f, 0.018f, 0.018f);
+            if (slicedMesh != null)
+            {
+                var go = new GameObject($"BMW_TurnSignal_{(isFront ? "F" : "R")}_{(isLeft ? "L" : "R")}");
+                go.transform.SetParent(visualRoot, false);
+                go.AddComponent<MeshFilter>().sharedMesh = slicedMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
+                mr.enabled = false; // Completely invisible when OFF!
+                overlayList.Add(mr);
+            }
 
-            var mr = led.GetComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
-            mr.shadowCastingMode = ShadowCastingMode.Off;
-            mr.receiveShadows = false;
-            mr.motionVectorGenerationMode = MotionVectorGenerationMode.Object;
-
-            // Subtle compact amber Point Light casting authentic orange flashes onto nearby snow & snowbanks
+            // Very subtle, crisp local amber Point Light (never floods the road orange!)
             var ptGo = new GameObject($"BMW_TurnSignalLight_{(isFront ? "F" : "R")}_{(isLeft ? "L" : "R")}");
             ptGo.transform.SetParent(transform, false);
-            ptGo.transform.localPosition = localPos + new Vector3(isLeft ? -0.10f : 0.10f, -0.02f, isFront ? 0.12f : -0.12f);
+            ptGo.transform.localPosition = lightAnchorCarLocal + new Vector3(isLeft ? -0.07f : 0.07f, 0.0f, isFront ? 0.10f : -0.10f);
             var pl = ptGo.AddComponent<Light>();
             pl.type = LightType.Point;
-            pl.color = new Color(1.0f, 0.44f, 0.02f);
+            pl.color = new Color(1.0f, 0.48f, 0.03f);
             pl.intensity = 0f;
-            pl.range = 4.6f;
+            pl.range = 1.85f;
             pl.shadows = LightShadows.None;
             pl.enabled = false;
             ptGo.AddComponent<UniversalAdditionalLightData>();
             lightList.Add(pl);
+        }
+
+        /// <summary>
+        /// Clones and cleanly horizontally clips (Sutherland-Hodgman) the upper Y band of a BMW lamp mesh
+        /// into visualRoot local space, producing a razor-sharp OEM-contoured curved LED strip with zero floating edges.
+        /// </summary>
+        private Mesh BuildClippedTopBandMesh(
+            Transform visualRoot,
+            Transform srcTf,
+            Mesh srcMesh,
+            float yCutNorm,
+            float normalPush,
+            bool isFront,
+            bool isLeft,
+            out Vector3 centroidVisLocal)
+        {
+            centroidVisLocal = Vector3.zero;
+            Vector3[] srcVerts = srcMesh.vertices;
+            int[] srcTris = srcMesh.triangles;
+            if (srcVerts == null || srcVerts.Length == 0 || srcTris == null || srcTris.Length < 3) return null;
+
+            // Transform all source vertices into visualRoot local space once
+            var vLocal = new Vector3[srcVerts.Length];
+            float minY = float.PositiveInfinity;
+            float maxY = float.NegativeInfinity;
+            for (int i = 0; i < srcVerts.Length; i++)
+            {
+                Vector3 p = visualRoot.InverseTransformPoint(srcTf.TransformPoint(srcVerts[i]));
+                vLocal[i] = p;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+            if (maxY - minY < 0.005f) return null;
+
+            float yCut = Mathf.Lerp(minY, maxY, yCutNorm);
+            Vector3 outwardBias = new Vector3(isLeft ? -0.35f : 0.35f, 0.10f, isFront ? 0.92f : -0.92f).normalized;
+
+            var outVerts = new List<Vector3>(256);
+            var outNormals = new List<Vector3>(256);
+            var outTris = new List<int>(384);
+            var poly = new List<Vector3>(6);
+            Vector3 accum = Vector3.zero;
+
+            for (int t = 0; t + 2 < srcTris.Length; t += 3)
+            {
+                Vector3 a = vLocal[srcTris[t]];
+                Vector3 b = vLocal[srcTris[t + 1]];
+                Vector3 c = vLocal[srcTris[t + 2]];
+
+                // Quick reject if completely below the horizontal cut plane
+                if (a.y < yCut && b.y < yCut && c.y < yCut) continue;
+
+                Vector3 faceCross = Vector3.Cross(b - a, c - a);
+                float area2 = faceCross.magnitude;
+                if (area2 < 1e-7f) continue;
+                Vector3 n = faceCross / area2;
+
+                // Keep outward-facing exterior lens triangles only (discard interior hidden backfaces)
+                if (Vector3.Dot(n, outwardBias) < -0.15f)
+                    continue;
+
+                // Exact 1-plane Sutherland-Hodgman clip against y >= yCut
+                poly.Clear();
+                ClipEdgeAgainstMinY(a, b, yCut, poly);
+                ClipEdgeAgainstMinY(b, c, yCut, poly);
+                ClipEdgeAgainstMinY(c, a, yCut, poly);
+                if (poly.Count < 3) continue;
+
+                // Slight outward offset along surface normal so the glowing amber strip sits cleanly proud of the glass
+                Vector3 pushDir = (n * 0.70f + outwardBias * 0.30f).normalized * normalPush;
+                int baseIdx = outVerts.Count;
+                for (int p = 0; p < poly.Count; p++)
+                {
+                    Vector3 vp = poly[p] + pushDir;
+                    outVerts.Add(vp);
+                    outNormals.Add(n);
+                    accum += vp;
+                }
+                for (int p = 1; p + 1 < poly.Count; p++)
+                {
+                    outTris.Add(baseIdx);
+                    outTris.Add(baseIdx + p);
+                    outTris.Add(baseIdx + p + 1);
+                }
+            }
+
+            if (outVerts.Count < 3 || outTris.Count < 3) return null;
+
+            centroidVisLocal = accum / outVerts.Count;
+            var mesh = new Mesh { name = $"BMW_ConformalBlink_{(isFront ? "F" : "R")}_{(isLeft ? "L" : "R")}" };
+            mesh.SetVertices(outVerts);
+            mesh.SetNormals(outNormals);
+            mesh.SetTriangles(outTris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void ClipEdgeAgainstMinY(Vector3 p0, Vector3 p1, float minY, List<Vector3> outPoly)
+        {
+            bool in0 = p0.y >= minY;
+            bool in1 = p1.y >= minY;
+            if (in0 && in1)
+            {
+                outPoly.Add(p1);
+            }
+            else if (in0 && !in1)
+            {
+                float t = Mathf.Clamp01((minY - p0.y) / (p1.y - p0.y));
+                outPoly.Add(Vector3.Lerp(p0, p1, t));
+            }
+            else if (!in0 && in1)
+            {
+                float t = Mathf.Clamp01((minY - p0.y) / (p1.y - p0.y));
+                outPoly.Add(Vector3.Lerp(p0, p1, t));
+                outPoly.Add(p1);
+            }
         }
 
         private void Update()
@@ -267,17 +401,24 @@ namespace DriftGame.Vehicle
             if (rightAmberMat != null)
                 rightAmberMat.SetColor(EmissionColorId, rightOn ? ActiveAmberEmission : OffBulbEmission);
 
+            // Show conformal amber LED overlays ONLY while flashing ON (zero visible strips when OFF!)
+            for (int i = 0; i < leftOverlayRenderers.Count; i++)
+                if (leftOverlayRenderers[i] != null) leftOverlayRenderers[i].enabled = leftOn;
+            for (int i = 0; i < rightOverlayRenderers.Count; i++)
+                if (rightOverlayRenderers[i] != null) rightOverlayRenderers[i].enabled = rightOn;
+
+            // Subtle localized amber glint on nearby body/snow (never floods the road orange!)
             for (int i = 0; i < leftPointLights.Count; i++)
             {
                 if (leftPointLights[i] == null) continue;
                 leftPointLights[i].enabled = leftOn;
-                leftPointLights[i].intensity = leftOn ? 1.55f : 0f;
+                leftPointLights[i].intensity = leftOn ? 0.24f : 0f;
             }
             for (int i = 0; i < rightPointLights.Count; i++)
             {
                 if (rightPointLights[i] == null) continue;
                 rightPointLights[i].enabled = rightOn;
-                rightPointLights[i].intensity = rightOn ? 1.55f : 0f;
+                rightPointLights[i].intensity = rightOn ? 0.24f : 0f;
             }
 
             // Pulse the modeled red Hazard Warning Triangle button on the center BMW dashboard in sync!
