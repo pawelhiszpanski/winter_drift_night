@@ -79,6 +79,8 @@ namespace DriftGame.Vehicle
         public string WiperToastText { get; private set; } = string.Empty;
         public float WiperToastTimer { get; private set; }
         public Renderer[] WiperRenderers => wiperRenderers;
+        public float WiperSpeedNorm { get; private set; }
+        public float WiperReversalPulse { get; private set; }
 
         private static readonly int SnowMaskTexId = Shader.PropertyToID("_SnowMaskTex");
         private static readonly int GlassOriginOsId = Shader.PropertyToID("_GlassOriginOS");
@@ -494,10 +496,20 @@ namespace DriftGame.Vehicle
 
             // 2. Step wiper motor & physically wipe snow mask along swept arcs
             prevWiperT = wiperT;
+            int prevDir = wiperDir;
             StepWiperMotor(dt, speedNorm, snowbankBoost);
             ApplyWiperBladeTransforms(wiperT);
 
-            if (Mathf.Abs(wiperT - prevWiperT) > 0.0005f)
+            // Expose live blade sweep velocity & stroke-reversal pulse for subtle cockpit wiper rubber audio!
+            float deltaT = Mathf.Abs(wiperT - prevWiperT);
+            float instantSpeed = dt > 0.0001f ? Mathf.Clamp01((deltaT / dt) / 2.2f) : 0f;
+            WiperSpeedNorm = Mathf.Lerp(WiperSpeedNorm, instantSpeed, 1f - Mathf.Exp(-20f * dt));
+            if (WiperReversalPulse > 0f)
+                WiperReversalPulse = Mathf.Max(0f, WiperReversalPulse - dt * 10f);
+            if (prevDir != 0 && wiperDir != prevDir)
+                WiperReversalPulse = 1f;
+
+            if (deltaT > 0.0005f)
             {
                 WipeSnowMaskBetween(prevWiperT, wiperT);
                 wiperStreakVisibility = Mathf.Min(0.82f, wiperStreakVisibility + Mathf.Abs(wiperT - prevWiperT) * 0.45f);

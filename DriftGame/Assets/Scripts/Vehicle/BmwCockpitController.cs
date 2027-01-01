@@ -75,7 +75,18 @@ namespace DriftGame.Vehicle
         private Vector3 chaseSmoothVel;
         private Vector3 chaseLookDir = Vector3.forward;
         private bool chaseLookInitialized;
-        private bool headlightsEnabled = true;
+        private int headlightMode; // 0 = Low Beam (Mijania), 1 = High Beam (Długie), 2 = Off
+        private Quaternion[] baseHeadlightRots;
+        private float[] baseHeadlightIntensities;
+        private float[] baseHeadlightRanges;
+        private float[] baseHeadlightSpotAngles;
+        private float[] baseHeadlightInnerAngles;
+        private Vector3[] baseConeScales;
+
+        public int HeadlightMode => headlightMode;
+        public bool IsHighBeamActive => headlightMode == 1;
+        public string HeadlightToastText { get; private set; } = string.Empty;
+        public float HeadlightToastTimer { get; private set; }
 
         private Rigidbody carRb;
         private BmwWindshieldSnowAndWipers windshieldWipers;
@@ -83,6 +94,9 @@ namespace DriftGame.Vehicle
         private BmwMirrorAirFreshener mirrorAirFreshener;
         private BmwPowerWindows powerWindows;
         private BmwSnowTireTracks snowTireTracks;
+        private BmwTurnSignals turnSignals;
+        private BmwMViewHudAndCluster mViewHud;
+        private BmwExhaustEffects exhaustEffects;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -143,6 +157,38 @@ namespace DriftGame.Vehicle
                 snowTireTracks.car = car;
             }
             snowTireTracks.InitializeTireTracks();
+
+            // Auto-attach BMW turn signals & hazard lights ([H] / [,] / [.])
+            turnSignals = GetComponent<BmwTurnSignals>();
+            if (turnSignals == null)
+            {
+                turnSignals = gameObject.AddComponent<BmwTurnSignals>();
+                turnSignals.car = car;
+            }
+            turnSignals.InitializeTurnSignals();
+
+            // Auto-attach BMW M-View Windshield Head-Up Display [U] & Live Center Cluster OLED
+            mViewHud = GetComponent<BmwMViewHudAndCluster>();
+            if (mViewHud == null)
+            {
+                mViewHud = gameObject.AddComponent<BmwMViewHudAndCluster>();
+                mViewHud.car = car;
+                mViewHud.cockpit = this;
+                mViewHud.turnSignals = turnSignals;
+            }
+            mViewHud.InitializeHudAndCluster();
+
+            // Auto-attach cold -6°C quad exhaust steam plumes & Akrapovic overrun flame flashes
+            exhaustEffects = GetComponent<BmwExhaustEffects>();
+            if (exhaustEffects == null)
+            {
+                exhaustEffects = gameObject.AddComponent<BmwExhaustEffects>();
+                exhaustEffects.car = car;
+            }
+            exhaustEffects.InitializeExhaustEffects();
+
+            CacheBaseHeadlightSettings();
+            ApplyHeadlightMode();
 
             // Upgrade all roadside streetlamps to natural misty atmospheric halos (removes streaky cones without rebuild!)
             DriftGame.Environment.StreetlampAtmosphereUpgrader.ApplyToSceneStreetlamps();
@@ -253,6 +299,12 @@ namespace DriftGame.Vehicle
             if (interiorLighting != null && interiorLighting.ClimateLcdRenderer != null)
                 interiorLighting.ClimateLcdRenderer.motionVectorGenerationMode = mode;
 
+            if (mViewHud != null)
+            {
+                if (mViewHud.ClusterRenderer != null) mViewHud.ClusterRenderer.motionVectorGenerationMode = mode;
+                if (mViewHud.HudRenderer != null) mViewHud.HudRenderer.motionVectorGenerationMode = mode;
+            }
+
             if (mirrorAirFreshener != null && mirrorAirFreshener.Renderers != null)
             {
                 var afRends = mirrorAirFreshener.Renderers;
@@ -275,8 +327,93 @@ namespace DriftGame.Vehicle
             UpdateCameraRig(dt);
         }
 
+        private void CacheBaseHeadlightSettings()
+        {
+            if (headlights != null && headlights.Length > 0)
+            {
+                int n = headlights.Length;
+                baseHeadlightRots = new Quaternion[n];
+                baseHeadlightIntensities = new float[n];
+                baseHeadlightRanges = new float[n];
+                baseHeadlightSpotAngles = new float[n];
+                baseHeadlightInnerAngles = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    if (headlights[i] == null) continue;
+                    baseHeadlightRots[i] = headlights[i].transform.localRotation;
+                    baseHeadlightIntensities[i] = headlights[i].intensity;
+                    baseHeadlightRanges[i] = headlights[i].range;
+                    baseHeadlightSpotAngles[i] = headlights[i].spotAngle;
+                    baseHeadlightInnerAngles[i] = headlights[i].innerSpotAngle;
+                }
+            }
+
+            if (volumetricHeadlightCones != null && volumetricHeadlightCones.Length > 0)
+            {
+                baseConeScales = new Vector3[volumetricHeadlightCones.Length];
+                for (int i = 0; i < volumetricHeadlightCones.Length; i++)
+                {
+                    if (volumetricHeadlightCones[i] != null)
+                        baseConeScales[i] = volumetricHeadlightCones[i].transform.localScale;
+                }
+            }
+        }
+
+        private void ApplyHeadlightMode()
+        {
+            bool lightsOn = headlightMode != 2;
+            bool highBeam = headlightMode == 1;
+
+            if (headlights != null && baseHeadlightIntensities != null)
+            {
+                for (int i = 0; i < headlights.Length; i++)
+                {
+                    Light l = headlights[i];
+                    if (l == null) continue;
+                    l.enabled = lightsOn;
+                    if (!lightsOn) continue;
+
+                    if (highBeam)
+                    {
+                        // BMW Xenon High Beams ("Długie"): tilt +2.6 deg higher, +68% power, +46m forest throw!
+                        l.transform.localRotation = baseHeadlightRots[i] * Quaternion.Euler(-2.6f, 0f, 0f);
+                        l.intensity = baseHeadlightIntensities[i] * 1.68f;
+                        l.range = baseHeadlightRanges[i] + 46f;
+                        l.spotAngle = Mathf.Min(78f, baseHeadlightSpotAngles[i] + 8f);
+                        l.innerSpotAngle = Mathf.Min(56f, baseHeadlightInnerAngles[i] + 15f);
+                    }
+                    else
+                    {
+                        l.transform.localRotation = baseHeadlightRots[i];
+                        l.intensity = baseHeadlightIntensities[i];
+                        l.range = baseHeadlightRanges[i];
+                        l.spotAngle = baseHeadlightSpotAngles[i];
+                        l.innerSpotAngle = baseHeadlightInnerAngles[i];
+                    }
+                }
+            }
+
+            if (volumetricHeadlightCones != null && baseConeScales != null)
+            {
+                for (int i = 0; i < volumetricHeadlightCones.Length; i++)
+                {
+                    GameObject cone = volumetricHeadlightCones[i];
+                    if (cone == null) continue;
+                    cone.SetActive(lightsOn);
+                    if (lightsOn)
+                    {
+                        Vector3 s = baseConeScales[i];
+                        cone.transform.localScale = highBeam ? new Vector3(s.x * 1.12f, s.y * 1.12f, s.z * 1.38f) : s;
+                    }
+                }
+            }
+        }
+
         private void HandleShortcuts(float dt)
         {
+            if (HeadlightToastTimer > 0f)
+                HeadlightToastTimer = Mathf.Max(0f, HeadlightToastTimer - dt);
+
             var kb = Keyboard.current;
             if (kb == null) return;
 
@@ -295,17 +432,15 @@ namespace DriftGame.Vehicle
 
             if (kb.lKey.wasPressedThisFrame)
             {
-                headlightsEnabled = !headlightsEnabled;
-                if (headlights != null)
+                headlightMode = (headlightMode + 1) % 3;
+                ApplyHeadlightMode();
+                HeadlightToastText = headlightMode switch
                 {
-                    foreach (var l in headlights)
-                        if (l != null) l.enabled = headlightsEnabled;
-                }
-                if (volumetricHeadlightCones != null)
-                {
-                    foreach (var cone in volumetricHeadlightCones)
-                        if (cone != null) cone.SetActive(headlightsEnabled);
-                }
+                    0 => "ŚWIATŁA: MIJANIA  [L]",
+                    1 => "ŚWIATŁA: DROGOWE (DŁUGIE)  [L]",
+                    _ => "ŚWIATŁA: WYŁĄCZONE  [L]"
+                };
+                HeadlightToastTimer = 2.2f;
             }
 
             // Optional fine seat adjustment inside cockpit: [ / ] height

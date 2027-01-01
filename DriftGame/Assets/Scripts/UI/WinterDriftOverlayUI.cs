@@ -24,7 +24,8 @@ namespace DriftGame.UI
         public Light moonDirectionalLight;
 
         private bool showEffectsInspector;
-        private float startupHintTimer = 8.5f;
+        private bool showRunHud = true;
+        private float startupHintTimer = 9.5f;
         private float smoothedFps = 60f;
 
         // Live toggle states for the 12 required graphics techniques
@@ -44,11 +45,18 @@ namespace DriftGame.UI
         private Material cachedSkybox;
         private BmwWindshieldSnowAndWipers wipers;
         private BmwPowerWindows powerWindows;
+        private BmwCockpitController cockpit;
+        private BmwTurnSignals turnSignals;
+        private BmwMViewHudAndCluster mViewHud;
         private GUIStyle failureBoxStyle;
         private GUIStyle failureTitleStyle;
         private GUIStyle failureSubStyle;
         private GUIStyle hintStyle;
         private GUIStyle panelStyle;
+        private GUIStyle runHudTitleStyle;
+        private GUIStyle runHudValueStyle;
+        private GUIStyle runHudComboStyle;
+        private GUIStyle lapBannerStyle;
 
         private void Start()
         {
@@ -57,6 +65,9 @@ namespace DriftGame.UI
             {
                 wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
                 powerWindows = car.GetComponent<BmwPowerWindows>();
+                cockpit = car.GetComponent<BmwCockpitController>();
+                turnSignals = car.GetComponent<BmwTurnSignals>();
+                mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
             }
         }
 
@@ -69,8 +80,13 @@ namespace DriftGame.UI
                 startupHintTimer -= Time.deltaTime;
 
             var kb = Keyboard.current;
-            if (kb != null && kb.f1Key.wasPressedThisFrame)
-                showEffectsInspector = !showEffectsInspector;
+            if (kb != null)
+            {
+                if (kb.f1Key.wasPressedThisFrame)
+                    showEffectsInspector = !showEffectsInspector;
+                if (kb.tabKey.wasPressedThisFrame)
+                    showRunHud = !showRunHud;
+            }
         }
 
         private void EnsureStyles()
@@ -109,6 +125,38 @@ namespace DriftGame.UI
             {
                 padding = new RectOffset(12, 12, 10, 10)
             };
+
+            runHudTitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 11,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.UpperRight
+            };
+            runHudTitleStyle.normal.textColor = new Color(0.72f, 0.78f, 0.88f, 0.82f);
+
+            runHudValueStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 18,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.UpperRight
+            };
+            runHudValueStyle.normal.textColor = new Color(0.96f, 0.98f, 1.0f, 0.94f);
+
+            runHudComboStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 14,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.UpperRight
+            };
+            runHudComboStyle.normal.textColor = new Color(1.0f, 0.56f, 0.14f, 0.96f);
+
+            lapBannerStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 20,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter
+            };
+            lapBannerStyle.normal.textColor = new Color(1.0f, 0.82f, 0.34f, 0.98f);
         }
 
         private void OnGUI()
@@ -123,34 +171,37 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Drift   |   Spacja — Ręczny   |   V/B — Wycieraczki   |   T/G — Szyby   |   I — Wnętrze   |   LPM — Rozglądanie   |   M — Manual   |   C — Kamera   |   F1 — Efekty",
+                    "W/S/A/D — Drift | V/B — Wycieraczki | T/G — Szyby | L — Światła | H/,/. — Awaryjne/Kierunki | U — HUD | TAB — Wynik | I — Wnętrze | C — Kamera | F1 — Efekty",
                     hintStyle);
                 GUI.color = prev;
             }
 
-            if (wipers == null && car != null)
-                wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
-            if (powerWindows == null && car != null)
-                powerWindows = car.GetComponent<BmwPowerWindows>();
+            if (car != null)
+            {
+                if (wipers == null) wipers = car.GetComponent<BmwWindshieldSnowAndWipers>();
+                if (powerWindows == null) powerWindows = car.GetComponent<BmwPowerWindows>();
+                if (cockpit == null) cockpit = car.GetComponent<BmwCockpitController>();
+                if (turnSignals == null) turnSignals = car.GetComponent<BmwTurnSignals>();
+                if (mViewHud == null) mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
+            }
 
-            // Brief minimalist toast when toggling Auto/Manual (M), Wipers (V/B), or Power Windows (T/G)
+            // Brief minimalist toast for any cockpit toggle
             string toastText = null;
             float toastTimer = 0f;
-            if (car != null && car.ModeNotificationTimer > 0f)
+            void ConsiderToast(string txt, float tmr)
             {
-                toastText = car.ModeNotificationText;
-                toastTimer = car.ModeNotificationTimer;
+                if (!string.IsNullOrEmpty(txt) && tmr > toastTimer)
+                {
+                    toastText = txt;
+                    toastTimer = tmr;
+                }
             }
-            if (wipers != null && wipers.WiperToastTimer > toastTimer)
-            {
-                toastText = wipers.WiperToastText;
-                toastTimer = wipers.WiperToastTimer;
-            }
-            if (powerWindows != null && powerWindows.WindowToastTimer > toastTimer)
-            {
-                toastText = powerWindows.WindowToastText;
-                toastTimer = powerWindows.WindowToastTimer;
-            }
+            if (car != null) ConsiderToast(car.ModeNotificationText, car.ModeNotificationTimer);
+            if (wipers != null) ConsiderToast(wipers.WiperToastText, wipers.WiperToastTimer);
+            if (powerWindows != null) ConsiderToast(powerWindows.WindowToastText, powerWindows.WindowToastTimer);
+            if (cockpit != null) ConsiderToast(cockpit.HeadlightToastText, cockpit.HeadlightToastTimer);
+            if (turnSignals != null) ConsiderToast(turnSignals.SignalToastText, turnSignals.SignalToastTimer);
+            if (mViewHud != null) ConsiderToast(mViewHud.HudToastText, mViewHud.HudToastTimer);
 
             if (!string.IsNullOrEmpty(toastText) && toastTimer > 0f && (car == null || !car.IsFailedOffTrack))
             {
@@ -159,6 +210,22 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 0.92f, 0.72f, alpha);
                 GUI.Label(new Rect(0f, 44f, Screen.width, 26f), toastText, hintStyle);
                 GUI.color = prev;
+            }
+
+            // Lap completion / New Record celebration banner
+            if (car != null && car.LapBannerTimer > 0f && !car.IsFailedOffTrack)
+            {
+                float alpha = Mathf.Clamp01(car.LapBannerTimer / 1.0f);
+                Color prev = GUI.color;
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.Label(new Rect(0f, 76f, Screen.width, 34f), car.LapBannerText, lapBannerStyle);
+                GUI.color = prev;
+            }
+
+            // Optional minimalist Drift Score & Lap Time HUD in top-right (toggleable cleanly anytime with [TAB]!)
+            if (showRunHud && car != null && !car.IsFailedOffTrack)
+            {
+                DrawDriftAndLapRunHud();
             }
 
             // Minimalist gear badge in bottom-left ONLY when Manual mode is enabled
@@ -193,6 +260,41 @@ namespace DriftGame.UI
             if (showEffectsInspector)
             {
                 DrawEffectsInspector();
+            }
+        }
+
+        private void DrawDriftAndLapRunHud()
+        {
+            bool hasCombo = car.CurrentComboPoints > 15f;
+            float boxW = 216f;
+            float boxH = hasCombo ? 126f : 102f;
+            Rect r = new Rect(Screen.width - boxW - 18f, 46f, boxW, boxH);
+
+            Color prevBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.03f, 0.05f, 0.09f, 0.62f);
+            GUI.Box(r, GUIContent.none, panelStyle);
+            GUI.backgroundColor = prevBg;
+
+            float x = r.x + 10f;
+            float w = r.width - 20f;
+
+            int mins = Mathf.FloorToInt(car.RunElapsedSeconds / 60f);
+            float secs = car.RunElapsedSeconds - mins * 60f;
+            int progPct = Mathf.RoundToInt(car.TrackProgress01 * 100f);
+
+            string bestLapStr = car.BestLapSeconds > 0.1f
+                ? $"  |  BEST {Mathf.FloorToInt(car.BestLapSeconds / 60f):00}:{(car.BestLapSeconds % 60f):00.0}"
+                : string.Empty;
+            GUI.Label(new Rect(x, r.y + 8f, w, 16f), $"ODCINEK {progPct}%{bestLapStr}  [TAB]", runHudTitleStyle);
+            GUI.Label(new Rect(x, r.y + 22f, w, 24f), $"{mins:00}:{secs:00.0}", runHudValueStyle);
+
+            string bestScoreStr = car.BestDriftScore >= 100f ? $"  |  REKORD {car.BestDriftScore:N0}" : string.Empty;
+            GUI.Label(new Rect(x, r.y + 52f, w, 16f), $"DRIFT{bestScoreStr}", runHudTitleStyle);
+            GUI.Label(new Rect(x, r.y + 66f, w, 24f), $"{car.DriftScore:N0} PTS", runHudValueStyle);
+
+            if (hasCombo)
+            {
+                GUI.Label(new Rect(x, r.y + 94f, w, 22f), $"+{car.CurrentComboPoints:N0}  ×{car.DriftComboMultiplier:0.0}", runHudComboStyle);
             }
         }
 

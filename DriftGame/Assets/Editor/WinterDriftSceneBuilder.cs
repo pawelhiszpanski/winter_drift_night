@@ -1067,6 +1067,20 @@ namespace DriftGame.Editor
             var snowTracks = carRoot.AddComponent<BmwSnowTireTracks>();
             snowTracks.car = driftCtrl;
 
+            // Turn signals & hazard warning lights ([H] / [,] / [.])
+            var turnSignals = carRoot.AddComponent<BmwTurnSignals>();
+            turnSignals.car = driftCtrl;
+
+            // BMW M-View Windshield Head-Up Display [U] & live center instrument cluster OLED
+            var mViewHud = carRoot.AddComponent<BmwMViewHudAndCluster>();
+            mViewHud.car = driftCtrl;
+            mViewHud.cockpit = cockpitCtrl;
+            mViewHud.turnSignals = turnSignals;
+
+            // Cold -6°C quad exhaust steam plumes & Akrapovic overrun flame pops
+            var exhaustFx = carRoot.AddComponent<BmwExhaustEffects>();
+            exhaustFx.car = driftCtrl;
+
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
 

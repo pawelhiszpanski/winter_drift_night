@@ -25,6 +25,8 @@ namespace DriftGame.Vehicle
         public BmwSnowDriftController car;
         public BmwCockpitController cockpit;
         private BmwPowerWindows powerWindows;
+        private BmwWindshieldSnowAndWipers wipers;
+        private BmwTurnSignals turnSignals;
 
         [Range(0f, 1.0f)]
         public float engineVolume = 0.44f;
@@ -82,10 +84,22 @@ namespace DriftGame.Vehicle
         private BiquadState popBpState;
         private float dcInL, dcOutL, dcInR, dcOutR;
 
-        // Speed-gated snow tire roost & snowbank plow filters + open-window wind & power window motor
+        // Speed-gated snow tire roost & snowbank plow filters + open-window wind, power window motor & cabin micro-sounds
         private float snowLp1, snowLp2, snowHpIn, snowHpOut;
         private float crunchLp, crunchHpIn, crunchHpOut;
         private float windLp1, windLp2;
+        private float forestWindLp1, forestWindLp2;
+        private float wiperLp1, wiperLp2, wiperHpIn, wiperHpOut;
+        private float wiperTapEnv;
+        private double wiperTapPhase;
+        private float prevWiperRevPulse;
+        private float suspThudEnv;
+        private double suspThudPhase;
+        private float prevSuspPulse;
+        private float relayClickEnv;
+        private double relayClickPhase;
+        private float relayClickFreq = 1120f;
+        private int prevRelayCounter;
         private double windowMotorPhase;
         private float windowMotorEnv;
         private float windowThudEnv;
@@ -110,6 +124,11 @@ namespace DriftGame.Vehicle
         private volatile float snapWindowOpen;
         private volatile int snapWindowMotorDir;
         private volatile float snapWindowStopPulse;
+        private volatile float snapWiperSpeed;
+        private volatile float snapWiperRevPulse;
+        private volatile float snapSuspImpactPulse;
+        private volatile int snapRelayCounter;
+        private volatile int snapRelayIsOn;
         private volatile int snapInitialized;
 
         private struct BiquadCoeffs
@@ -174,6 +193,19 @@ namespace DriftGame.Vehicle
                 snapWindowMotorDir = powerWindows.WindowMotorDirection;
                 snapWindowStopPulse = powerWindows.StopThudPulse;
             }
+            if (wipers == null) wipers = GetComponent<BmwWindshieldSnowAndWipers>();
+            if (wipers != null)
+            {
+                snapWiperSpeed = wipers.WiperSpeedNorm;
+                snapWiperRevPulse = wipers.WiperReversalPulse;
+            }
+            snapSuspImpactPulse = car.SuspensionImpactPulse;
+            if (turnSignals == null) turnSignals = GetComponent<BmwTurnSignals>();
+            if (turnSignals != null)
+            {
+                snapRelayCounter = turnSignals.RelayClickCounter;
+                snapRelayIsOn = turnSignals.LastClickWasOn ? 1 : 0;
+            }
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -194,6 +226,11 @@ namespace DriftGame.Vehicle
             float windowOpen = Mathf.Clamp01(snapWindowOpen);
             int windowMotorDir = snapWindowMotorDir;
             float windowStopPulse = snapWindowStopPulse;
+            float wiperSpeed = Mathf.Clamp01(snapWiperSpeed);
+            float wiperRevPulse = snapWiperRevPulse;
+            float suspPulse = snapSuspImpactPulse;
+            int relayCounter = snapRelayCounter;
+            bool relayIsOn = snapRelayIsOn != 0;
             // Opening the side windows in cockpit smoothly opens up the raw V8 exhaust & snow acoustics!
             float acousticOpenness = exterior ? 1.0f : windowOpen * 0.78f;
             float engVol = engineVolume;
@@ -205,6 +242,31 @@ namespace DriftGame.Vehicle
                 windowThudPhase = 0.0;
             }
             prevStopThudPulse = windowStopPulse;
+
+            if (!exterior && wiperRevPulse > 0.5f && prevWiperRevPulse <= 0.5f)
+            {
+                wiperTapEnv = 1.0f;
+                wiperTapPhase = 0.0;
+            }
+            prevWiperRevPulse = wiperRevPulse;
+
+            if (suspPulse > 0.25f && prevSuspPulse <= 0.25f)
+            {
+                suspThudEnv = Mathf.Max(suspThudEnv, Mathf.Clamp01(suspPulse));
+                suspThudPhase = 0.0;
+            }
+            prevSuspPulse = suspPulse;
+
+            if (relayCounter != prevRelayCounter)
+            {
+                prevRelayCounter = relayCounter;
+                if (!exterior)
+                {
+                    relayClickEnv = relayIsOn ? 1.0f : 0.72f;
+                    relayClickFreq = relayIsOn ? 1140f : 830f;
+                    relayClickPhase = 0.0;
+                }
+            }
 
             // Trigger M-DCT upshift ignition-cut "BRAP!" on high-RPM upshifts
             if (shiftCut && !prevShiftCut && smoothRpm > 3600f)
@@ -220,10 +282,13 @@ namespace DriftGame.Vehicle
                 ? Mathf.Clamp01((wheelSpin - 0.28f) / 1.4f) * Mathf.Clamp01(speedKmh / 20f)
                 : 0f;
             float tireSnowGain = Mathf.Clamp01(Mathf.Max(driftRoost, spinRoost * 0.60f)) * Mathf.Lerp(0.24f, 0.40f, acousticOpenness) * snwVol;
-            // Gentle cold night wind rushing past an open side window above 22 km/h in cockpit view
-            float openWindowWindGain = (!exterior && windowOpen > 0.04f && speedKmh > 22f)
-                ? windowOpen * Mathf.Clamp01((speedKmh - 22f) / 110f) * 0.055f * snwVol
-                : 0f;
+                // Gentle cold night wind rushing past an open side window above 22 km/h in cockpit view
+                float openWindowWindGain = (!exterior && windowOpen > 0.04f && speedKmh > 22f)
+                    ? windowOpen * Mathf.Clamp01((speedKmh - 22f) / 110f) * 0.055f * snwVol
+                    : 0f;
+                // Subtle ambient winter night pine-forest breeze (louder when rolling down side window [G] or in exterior view!)
+                float forestWindGain = Mathf.Lerp(0.008f, 0.036f, acousticOpenness) * snwVol;
+                float wiperRubGain = (!exterior && wiperSpeed > 0.05f) ? wiperSpeed * 0.022f : 0f;
 
             // Physical exhaust pipe reflection taps scaled to actual sample rate (~4.6ms primary + ~8.5ms tailpipe)
             int tapL1 = Mathf.Clamp((int)(sampleRate * 0.00458), 32, PipeBufSize - 4);
@@ -408,10 +473,51 @@ namespace DriftGame.Vehicle
                     envSnow += (windLp1 - windLp2 * 0.45f) * openWindowWindGain;
                 }
 
+                // Subtle haunting winter-night pine forest breeze (especially atmospheric when parked with window cracked!)
+                if (forestWindGain > 0.0005f)
+                {
+                    forestWindLp1 += 0.018f * (wn - forestWindLp1);
+                    forestWindLp2 += 0.008f * (forestWindLp1 - forestWindLp2);
+                    envSnow += (forestWindLp1 - forestWindLp2 * 0.65f) * forestWindGain;
+                }
+
+                // Soft rubber-on-wet-glass wiper blade sweep + subtle end-of-stroke reversal click
+                float cabinMicroFx = 0f;
+                if (wiperRubGain > 0.0004f)
+                {
+                    wiperLp1 += 0.065f * (wn - wiperLp1);
+                    wiperLp2 += 0.065f * (wiperLp1 - wiperLp2);
+                    float wBp = wiperLp2 - wiperHpIn + 0.88f * wiperHpOut;
+                    wiperHpIn = wiperLp2; wiperHpOut = wBp;
+                    cabinMicroFx += wBp * wiperRubGain;
+                }
+                if (wiperTapEnv > 0.003f)
+                {
+                    wiperTapPhase += 105.0 * (6.2831853 * invSr);
+                    cabinMicroFx += Mathf.Sin((float)wiperTapPhase) * wiperTapEnv * 0.018f;
+                    wiperTapEnv *= 0.992f;
+                }
+
+                // Muffled heavy BMW suspension & snowbank impact thud
+                if (suspThudEnv > 0.003f)
+                {
+                    suspThudPhase += (56.0 + suspThudEnv * 26.0) * (6.2831853 * invSr);
+                    cabinMicroFx += (Mathf.Sin((float)suspThudPhase) * 0.78f + turbLp2 * 0.35f) * suspThudEnv * 0.16f;
+                    suspThudEnv *= 0.9978f;
+                }
+
+                // Authentic crisp German BMW turn-signal flasher relay click ("tyk-tak")
+                if (relayClickEnv > 0.004f)
+                {
+                    relayClickPhase += relayClickFreq * (6.2831853 * invSr);
+                    cabinMicroFx += Mathf.Sin((float)relayClickPhase) * relayClickEnv * 0.055f;
+                    relayClickEnv *= 0.976f;
+                }
+
                 // Subtle authentic BMW electric power-window motor hum while holding G/T + soft rubber-seal stop thud
                 float motorTarget = windowMotorDir != 0 ? 1f : 0f;
                 windowMotorEnv += (motorTarget - windowMotorEnv) * 0.0045f;
-                float windowFx = 0f;
+                float windowFx = cabinMicroFx;
                 if (windowMotorEnv > 0.002f)
                 {
                     float motorHz = windowMotorDir < 0 ? 208f : 184f; // Slightly higher pitch raising against gravity

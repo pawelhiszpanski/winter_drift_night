@@ -147,6 +147,15 @@ namespace DriftGame.Vehicle
         public float TotalDistanceMeters { get; private set; }
         public float DriftScore { get; private set; }
         public float CurrentComboPoints { get; private set; }
+        public float DriftComboMultiplier { get; private set; } = 1f;
+        public float RunElapsedSeconds { get; private set; }
+        public bool RunTimerActive { get; private set; }
+        public float TrackProgress01 { get; private set; }
+        public float BestLapSeconds { get; private set; }
+        public float BestDriftScore { get; private set; }
+        public string LapBannerText { get; private set; } = string.Empty;
+        public float LapBannerTimer { get; private set; }
+        public float SuspensionImpactPulse { get; private set; }
         public bool IsFailedOffTrack { get; private set; }
         public string FailureReason { get; private set; } = string.Empty;
         public float ThrottleInput { get; private set; }
@@ -163,8 +172,16 @@ namespace DriftGame.Vehicle
         private float offTrackGraceTimer;
         private float gearShiftCooldown;
         private float shiftTorqueCutTimer;
+        private float downshiftShiftLockTimer;
         private float clutchKickBoostTimer;
         private bool wasClutchPressed;
+        private float prevMaxBankDepth;
+        private float prevFrontCompression;
+        private float driftSustainSeconds;
+        private float comboGraceTimer;
+        private float prevTrackDistAlong;
+        private bool hasTrackDistSample;
+        private float cumulativeLapDist;
         private float brakeLightBlend;
         private float reverseLightBlend;
         private float reverseEngageHoldTimer;
@@ -216,6 +233,8 @@ namespace DriftGame.Vehicle
             lastDistanceSamplePos = transform.position;
             engineFlywheelRpm = idleRpm;
             CurrentRpm = idleRpm;
+            BestLapSeconds = PlayerPrefs.GetFloat("BMW_WinterDrift_BestLap", 0f);
+            BestDriftScore = PlayerPrefs.GetFloat("BMW_WinterDrift_BestScore", 0f);
         }
 
         private static void ConfigureEnhancedSnowSpray(ParticleSystem ps)
@@ -239,6 +258,10 @@ namespace DriftGame.Vehicle
             float dt = Time.deltaTime;
             if (ModeNotificationTimer > 0f)
                 ModeNotificationTimer = Mathf.Max(0f, ModeNotificationTimer - dt);
+            if (LapBannerTimer > 0f)
+                LapBannerTimer = Mathf.Max(0f, LapBannerTimer - dt);
+            if (SuspensionImpactPulse > 0f)
+                SuspensionImpactPulse = Mathf.Max(0f, SuspensionImpactPulse - dt * 5.5f);
 
             ReadPlayerInput(dt);
             UpdateWheelVisuals(dt);
@@ -337,6 +360,9 @@ namespace DriftGame.Vehicle
                         CurrentGear--;
                         gearShiftCooldown = 0.14f;
                         shiftTorqueCutTimer = 0.06f;
+                        // Authentic RWD downshift shift-lock pulse: briefly breaks rear snow traction on corner entry!
+                        if (SpeedKmh > 22f && ThrottleInput < 0.35f)
+                            downshiftShiftLockTimer = 0.28f;
                     }
                 }
             }
@@ -430,6 +456,7 @@ namespace DriftGame.Vehicle
         {
             gearShiftCooldown = Mathf.Max(0f, gearShiftCooldown - dt);
             shiftTorqueCutTimer = Mathf.Max(0f, shiftTorqueCutTimer - dt);
+            downshiftShiftLockTimer = Mathf.Max(0f, downshiftShiftLockTimer - dt);
             clutchKickBoostTimer = Mathf.Max(0f, clutchKickBoostTimer - dt);
 
             Vector3 vel = rb.linearVelocity;
@@ -512,15 +539,28 @@ namespace DriftGame.Vehicle
             ApplyAntiRollBar(0, 1, frontAntiRoll, maxPerWheelSuspensionForce);
             ApplyAntiRollBar(2, 3, rearAntiRoll, maxPerWheelSuspensionForce);
 
-            // Apply final vertical suspension forces
+            // Apply final vertical suspension forces & detect crisp chassis/snowbank impact thuds for cabin audio
+            float avgFrontComp = 0f;
             for (int i = 0; i < wheels.Length; i++)
             {
                 WheelAxlePoint w = wheels[i];
                 if (w != null && w.isGrounded && w.suspensionMount != null)
                 {
                     rb.AddForceAtPosition(w.hitNormal * w.normalLoad, w.suspensionMount.position, ForceMode.Force);
+                    if (w.isFront) avgFrontComp += w.currentCompression * 0.5f;
                 }
             }
+
+            float bankJump = maxWheelBankDepth - prevMaxBankDepth;
+            float compJump = avgFrontComp - prevFrontCompression;
+            if ((bankJump > 0.07f && SpeedKmh > 12f) || (compJump > 0.032f && SpeedKmh > 16f))
+            {
+                float hitStrength = Mathf.Clamp01(Mathf.Max(bankJump * 3.8f, compJump * 16f) * Mathf.Clamp01(SpeedKmh / 55f));
+                if (hitStrength > SuspensionImpactPulse)
+                    SuspensionImpactPulse = hitStrength;
+            }
+            prevMaxBankDepth = maxWheelBankDepth;
+            prevFrontCompression = avgFrontComp;
 
             // 3. Auto / Manual M-DCT Gearbox & Reverse Engagement
             bool holdingBrakeAlone = BrakeInput > 0.1f && ThrottleInput < 0.05f;
@@ -622,22 +662,38 @@ namespace DriftGame.Vehicle
                 float vLong = Vector3.Dot(pointVel, wheelFwd);
                 float vLat = Vector3.Dot(pointVel, wheelRight);
 
-                // Anisotropic winter snow tire friction ellipse:
-                // Winter tread lugs dig longitudinally (brisk V8 launch & carrying speed through drifts)
-                // while sliding progressively laterally across packed snow & shiny ice ruts!
+                // Anisotropic winter snow tire friction ellipse + authentic Trail Braking weight-transfer bite:
+                // Lightly tapping 'S' while steering loads the front snow tires (+13% front turn-in bite) and
+                // unloads the rear (-13% rear lateral grip) so Scandinavian flicks & corner entry rotation feel effortless!
+                float trailBrakeFactor = (!wantsReverse && BrakeInput > 0.05f && ForwardSpeedMs > 3.2f && Mathf.Abs(RawSteerInput) > 0.12f)
+                    ? Mathf.Clamp01(BrakeInput * 1.45f) * Mathf.Clamp01(SpeedKmh / 40f)
+                    : 0f;
+                float trailMod = w.isFront ? (1f + trailBrakeFactor * 0.14f) : (1f - trailBrakeFactor * 0.14f);
+
                 float surfaceMod = Mathf.Lerp(1.03f, 0.86f, w.rutIceFactor)
                                    * Mathf.Lerp(1.0f, 0.66f, Mathf.Clamp01(w.snowbankDepth));
-                float muLat = (w.isFront ? frontSnowMu : rearSnowMu) * surfaceMod;
+                float muLat = (w.isFront ? frontSnowMu : rearSnowMu) * surfaceMod * trailMod;
                 float muLong = snowLongitudinalMu * surfaceMod;
                 float maxLatFriction = muLat * w.normalLoad;
                 float maxLongFriction = muLong * w.normalLoad;
 
-                // Determine wheel-specific drive & brake torques
+                // Determine wheel-specific drive, engine braking, shift-lock & service brake torques
                 float driveTorque = 0f;
                 if (!w.isFront)
                 {
                     driveTorque = totalRearDriveTorque * 0.5f;
                     if (wantsReverse) driveTorque *= reverseSpeedLimiter;
+
+                    // Authentic S63 V8 off-throttle compression engine braking & downshift shift-lock on rear axle!
+                    if (!wantsReverse && CurrentGear > 0 && !ClutchPressed && !HandbrakeActive && ThrottleInput < 0.08f && vLong > 2.5f)
+                    {
+                        float rpmFrac = Mathf.InverseLerp(idleRpm, redlineRpm, CurrentRpm);
+                        float engineBrakeNm = (125f + rpmFrac * 260f) * currentGearRatio * 0.32f;
+                        // Extra shift-lock compression impulse right after downshifting into a turn -> crisp RWD entry slide!
+                        if (downshiftShiftLockTimer > 0f && Mathf.Abs(RawSteerInput) > 0.10f)
+                            engineBrakeNm += 760f * Mathf.Clamp01(downshiftShiftLockTimer / 0.28f);
+                        driveTorque -= engineBrakeNm * 0.5f;
+                    }
                 }
 
                 float serviceBrakeInput = 0f;
@@ -836,6 +892,18 @@ namespace DriftGame.Vehicle
                 Vector3 localAngVel = transform.InverseTransformDirection(rb.angularVelocity);
                 float absYawRate = Mathf.Abs(localAngVel.y);
 
+                // Crisp trail-braking nose-dive pitch couple & subtle Scandinavian flick entry yaw rotation
+                if (!wantsReverse && BrakeInput > 0.08f && ForwardSpeedMs > 3.5f)
+                {
+                    // Tactile nose-dive pitching moment under braking
+                    rb.AddRelativeTorque(BrakeInput * 1950f * Mathf.Clamp01(SpeedKmh / 45f), 0f, 0f, ForceMode.Force);
+                    if (Mathf.Abs(RawSteerInput) > 0.15f && Mathf.Abs(DriftAngleDeg) < 30f)
+                    {
+                        float trailYaw = RawSteerInput * BrakeInput * 1850f * Mathf.Clamp01(SpeedKmh / 55f);
+                        rb.AddRelativeTorque(0f, trailYaw, 0f, ForceMode.Force);
+                    }
+                }
+
                 // Crisp handbrake initiation torque when pulling Space while steering into a corner
                 if (HandbrakeActive && Mathf.Abs(RawSteerInput) > 0.1f && SpeedKmh > 16f && ForwardSpeedMs > 2.5f)
                 {
@@ -1027,6 +1095,8 @@ namespace DriftGame.Vehicle
                     gearShiftCooldown = 0.26f;
                     shiftTorqueCutTimer = 0.05f;
                     revLimiterHoldTimer = 0f;
+                    if (SpeedKmh > 25f && ThrottleInput < 0.25f && Mathf.Abs(RawSteerInput) > 0.15f)
+                        downshiftShiftLockTimer = 0.22f;
                     // Crisp M-DCT rev-match blip on downshift!
                     engineFlywheelRpm = Mathf.Min(redlineRpm - 400f, engineFlywheelRpm + 950f);
                 }
@@ -1103,6 +1173,15 @@ namespace DriftGame.Vehicle
             stuckInBankTimer = 0f;
             offTrackGraceTimer = 0f;
             CurrentComboPoints = 0f;
+            DriftScore = 0f;
+            DriftComboMultiplier = 1f;
+            driftSustainSeconds = 0f;
+            comboGraceTimer = 0f;
+            RunElapsedSeconds = 0f;
+            RunTimerActive = false;
+            cumulativeLapDist = 0f;
+            hasTrackDistSample = false;
+            TrackProgress01 = 0f;
 
             if (track != null)
             {
@@ -1261,30 +1340,102 @@ namespace DriftGame.Vehicle
 
         private void UpdateDistanceAndDriftScoring(float dt)
         {
-            if (IsFailedOffTrack) return;
+            if (IsFailedOffTrack)
+            {
+                RunTimerActive = false;
+                return;
+            }
 
             float stepDist = Vector3.Distance(transform.position, lastDistanceSamplePos);
             if (stepDist > 0.05f && stepDist < 25f)
             {
                 TotalDistanceMeters += stepDist;
                 lastDistanceSamplePos = transform.position;
+                if (!RunTimerActive && SpeedKmh > 5f)
+                    RunTimerActive = true;
             }
             else if (stepDist >= 25f)
             {
                 lastDistanceSamplePos = transform.position;
             }
 
+            if (RunTimerActive)
+                RunElapsedSeconds += dt;
+
+            // Track circuit progress & lap completion timing along the closed 2.8 km forest loop
+            if (track != null && track.TotalTrackLength > 100f)
+            {
+                var q = track.QueryRoad(transform.position, lastTrackNodeHint);
+                float currAlong = q.DistanceAlongTrack;
+                float totalLen = track.TotalTrackLength;
+
+                if (hasTrackDistSample)
+                {
+                    float deltaAlong = currAlong - prevTrackDistAlong;
+                    if (deltaAlong < -totalLen * 0.5f) deltaAlong += totalLen;
+                    else if (deltaAlong > totalLen * 0.5f) deltaAlong -= totalLen;
+
+                    if (Mathf.Abs(deltaAlong) < 40f)
+                        cumulativeLapDist = Mathf.Max(0f, cumulativeLapDist + deltaAlong);
+
+                    TrackProgress01 = Mathf.Clamp01(cumulativeLapDist / totalLen);
+
+                    if (cumulativeLapDist >= totalLen && RunTimerActive && RunElapsedSeconds > 20f)
+                    {
+                        float finishedLap = RunElapsedSeconds;
+                        bool newBestLap = BestLapSeconds <= 0.1f || finishedLap < BestLapSeconds;
+                        if (newBestLap)
+                        {
+                            BestLapSeconds = finishedLap;
+                            PlayerPrefs.SetFloat("BMW_WinterDrift_BestLap", BestLapSeconds);
+                            PlayerPrefs.Save();
+                        }
+
+                        int mins = Mathf.FloorToInt(finishedLap / 60f);
+                        float secs = finishedLap - mins * 60f;
+                        LapBannerText = newBestLap
+                            ? $"OKRĄŻENIE UKOŃCZONE: {mins:00}:{secs:00.0}  —  NOWY REKORD!"
+                            : $"OKRĄŻENIE UKOŃCZONE: {mins:00}:{secs:00.0}";
+                        LapBannerTimer = 5.5f;
+
+                        cumulativeLapDist = 0f;
+                        RunElapsedSeconds = 0f;
+                        TrackProgress01 = 0f;
+                    }
+                }
+                prevTrackDistAlong = currAlong;
+                hasTrackDistSample = true;
+            }
+
+            // Drift combo multiplier (1.0x -> 5.0x) with 1.8s transition grace period so smooth S-bend switches chain combos!
             if (IsDrifting && SnowbankImpactIntensity < 0.85f)
             {
+                driftSustainSeconds += dt;
+                comboGraceTimer = 1.85f;
+                DriftComboMultiplier = Mathf.Clamp(1.0f + driftSustainSeconds * 0.42f, 1.0f, 5.0f);
+
                 float angleFactor = Mathf.InverseLerp(10f, 55f, Mathf.Abs(DriftAngleDeg));
                 float speedFactor = Mathf.InverseLerp(18f, 125f, SpeedKmh);
-                float pts = (95f + 380f * angleFactor) * (0.45f + 0.85f * speedFactor) * dt;
+                float pts = (110f + 420f * angleFactor) * (0.45f + 0.85f * speedFactor) * DriftComboMultiplier * dt;
                 CurrentComboPoints += pts;
                 DriftScore += pts;
+
+                if (DriftScore > BestDriftScore)
+                {
+                    BestDriftScore = DriftScore;
+                    PlayerPrefs.SetFloat("BMW_WinterDrift_BestScore", BestDriftScore);
+                }
             }
-            else if (CurrentComboPoints > 0f && Mathf.Abs(DriftAngleDeg) < 8f)
+            else if (comboGraceTimer > 0f)
             {
-                CurrentComboPoints = 0f;
+                comboGraceTimer -= dt;
+                if (comboGraceTimer <= 0f)
+                {
+                    CurrentComboPoints = 0f;
+                    DriftComboMultiplier = 1f;
+                    driftSustainSeconds = 0f;
+                    PlayerPrefs.Save();
+                }
             }
         }
     }

@@ -70,6 +70,8 @@ Shader "DriftGame/BmwInteriorButtons"
                 half  _IsClimateLcd;
             CBUFFER_END
 
+            half _BmwHazardPulse;
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
@@ -177,7 +179,7 @@ Shader "DriftGame/BmwInteriorButtons"
 
                     half zoneBoost = 1.0h;
                     if (isStatusLed) zoneBoost = 1.24h;
-                    else if (isHazard) zoneBoost = 1.22h;
+                    else if (isHazard) zoneBoost = 1.22h + _BmwHazardPulse * 1.15h;
 
                     half3 targetGlow = lerp(_AmberColor.rgb, accentCol, colorWeight);
                     emissive = targetGlow * (inkGlow * zoneBoost * _BacklightIntensity);
