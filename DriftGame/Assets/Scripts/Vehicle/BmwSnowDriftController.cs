@@ -175,6 +175,8 @@ namespace DriftGame.Vehicle
         public string FailureReason { get; private set; } = string.Empty;
         public bool EngineRunning { get; private set; } = true;
         public bool IsCrankingStarter { get; private set; }
+        /// <summary>1.0 right at V8 cold-start ignition catch, tapering through the open-valve cold-start bark &amp; fast-idle bulgot.</summary>
+        public float ColdStartBark01 { get; private set; }
         public bool IsOnBlackIce { get; private set; }
         public bool IsAbsPulsing { get; private set; }
         public bool IsUsingAnalogGamepad { get; private set; }
@@ -318,10 +320,11 @@ namespace DriftGame.Vehicle
             else
             {
                 IsCrankingStarter = true;
-                starterCrankTimer = 0.58f;
-                gaugeSweepTimer = 0.90f;
+                starterCrankTimer = 0.62f;
+                gaugeSweepTimer = 0.92f;
+                ColdStartBark01 = 0f;
                 ModeNotificationText = "ZIMNY START S63 V8...  [P]";
-                ModeNotificationTimer = 2.4f;
+                ModeNotificationTimer = 2.6f;
             }
         }
 
@@ -330,7 +333,7 @@ namespace DriftGame.Vehicle
             if (gaugeSweepTimer > 0f)
             {
                 gaugeSweepTimer = Mathf.Max(0f, gaugeSweepTimer - dt);
-                float p = 1f - (gaugeSweepTimer / 0.90f);
+                float p = 1f - (gaugeSweepTimer / 0.92f);
                 GaugeSweep01 = Mathf.Sin(Mathf.Clamp01(p) * Mathf.PI);
             }
             else
@@ -341,21 +344,28 @@ namespace DriftGame.Vehicle
             if (IsCrankingStarter)
             {
                 starterCrankTimer -= dt;
-                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, 340f, 1f - Mathf.Exp(-14f * dt));
+                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, 330f, 1f - Mathf.Exp(-14f * dt));
                 CurrentRpm = engineFlywheelRpm;
+                ColdStartBark01 = 0f;
                 if (starterCrankTimer <= 0f)
                 {
                     IsCrankingStarter = false;
                     EngineRunning = true;
-                    coldStartWarmupTimer = 4.6f;
-                    // Authentic frosty -6°C BMW M5 S63 cold-start flare bark (~2250 RPM -> 1380 -> 850 RPM)!
-                    engineFlywheelRpm = 2250f;
-                    CurrentRpm = 2250f;
+                    coldStartWarmupTimer = 4.8f;
+                    ColdStartBark01 = 1.0f;
+                    // Authentic frosty -6°C BMW M5 S63 open-valve cold-start roar bark (~2650 RPM -> 1420 -> 850 RPM)!
+                    engineFlywheelRpm = 2650f;
+                    CurrentRpm = 2650f;
                 }
             }
             else if (coldStartWarmupTimer > 0f)
             {
                 coldStartWarmupTimer = Mathf.Max(0f, coldStartWarmupTimer - dt);
+                ColdStartBark01 = Mathf.Clamp01(coldStartWarmupTimer / 4.8f);
+            }
+            else
+            {
+                ColdStartBark01 = 0f;
             }
         }
 
@@ -1223,7 +1233,7 @@ namespace DriftGame.Vehicle
                 if (SpeedKmh < 1.5f && activeThrottle < 0.05f)
                     targetEngineRpm = activeIdleRpm + Mathf.Sin(Time.time * 5.5f) * 22f;
 
-                float trackRate = targetEngineRpm > engineFlywheelRpm ? 16f : (coldStartWarmupTimer > 3.8f ? 3.2f : 10f);
+                float trackRate = targetEngineRpm > engineFlywheelRpm ? 16f : (coldStartWarmupTimer > 3.6f ? 2.4f : 10f);
                 engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, Mathf.Clamp(targetEngineRpm, activeIdleRpm, redlineRpm + 140f), 1f - Mathf.Exp(-trackRate * dt));
             }
 

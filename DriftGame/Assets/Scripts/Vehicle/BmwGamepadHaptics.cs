@@ -73,9 +73,15 @@ namespace DriftGame.Vehicle
             }
             else if (car.EngineRunning)
             {
-                // Subtle V8 torque load weight under heavy throttle
+                // Subtle V8 torque load weight under heavy throttle + visceral cold-start V8 roar shake!
                 float rpmNorm = Mathf.InverseLerp(850f, 7200f, car.CurrentRpm);
                 low += car.ThrottleInput * (0.045f + rpmNorm * 0.085f);
+                if (car.ColdStartBark01 > 0.05f)
+                {
+                    float barkKick = car.ColdStartBark01 * car.ColdStartBark01;
+                    low += barkKick * 0.52f;
+                    high += barkKick * 0.16f;
+                }
 
                 // Crisp rev-limiter stutter at 7200 RPM
                 if (car.IsHittingRevLimiter)
