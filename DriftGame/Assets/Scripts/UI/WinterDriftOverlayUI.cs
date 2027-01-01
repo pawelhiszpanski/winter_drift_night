@@ -24,6 +24,7 @@ namespace DriftGame.UI
         public Light moonDirectionalLight;
 
         private bool showEffectsInspector;
+        private bool showPauseMenu;
         private bool showRunHud = true;
         private float startupHintTimer = 9.5f;
         private float smoothedFps = 60f;
@@ -48,12 +49,18 @@ namespace DriftGame.UI
         private BmwCockpitController cockpit;
         private BmwTurnSignals turnSignals;
         private BmwMViewHudAndCluster mViewHud;
+        private ProceduralCarAudio carAudio;
+        private BmwFrostAndBankScuffs frostAndScuffs;
         private DriftGame.Environment.WinterAtmosphereAndClipZones clipZones;
+        private DriftGame.Environment.SnowfallFollowCamera snowfallRig;
         private GUIStyle failureBoxStyle;
         private GUIStyle failureTitleStyle;
         private GUIStyle failureSubStyle;
         private GUIStyle hintStyle;
         private GUIStyle panelStyle;
+        private GUIStyle pauseHeaderStyle;
+        private GUIStyle pauseSectionStyle;
+        private GUIStyle pauseKeyStyle;
         private GUIStyle runHudTitleStyle;
         private GUIStyle runHudValueStyle;
         private GUIStyle runHudComboStyle;
@@ -69,8 +76,24 @@ namespace DriftGame.UI
                 cockpit = car.GetComponent<BmwCockpitController>();
                 turnSignals = car.GetComponent<BmwTurnSignals>();
                 mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
+                carAudio = car.GetComponent<ProceduralCarAudio>();
+                frostAndScuffs = car.GetComponent<BmwFrostAndBankScuffs>();
                 clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
+            snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
+        }
+
+        private void OnDestroy()
+        {
+            if (showPauseMenu)
+                Time.timeScale = 1f;
+        }
+
+        private void SetPauseMenuOpen(bool open)
+        {
+            showPauseMenu = open;
+            Time.timeScale = open ? 0f : 1f;
+            if (!open) PlayerPrefs.Save();
         }
 
         private void Update()
@@ -78,16 +101,21 @@ namespace DriftGame.UI
             if (Time.unscaledDeltaTime > 0.0001f)
                 smoothedFps = Mathf.Lerp(smoothedFps, 1f / Time.unscaledDeltaTime, 0.08f);
 
-            if (startupHintTimer > 0f)
+            if (!showPauseMenu && startupHintTimer > 0f)
                 startupHintTimer -= Time.deltaTime;
 
             var kb = Keyboard.current;
             if (kb != null)
             {
-                if (kb.f1Key.wasPressedThisFrame)
-                    showEffectsInspector = !showEffectsInspector;
-                if (kb.tabKey.wasPressedThisFrame)
-                    showRunHud = !showRunHud;
+                if (kb.escapeKey.wasPressedThisFrame)
+                    SetPauseMenuOpen(!showPauseMenu);
+                if (!showPauseMenu)
+                {
+                    if (kb.f1Key.wasPressedThisFrame)
+                        showEffectsInspector = !showEffectsInspector;
+                    if (kb.tabKey.wasPressedThisFrame)
+                        showRunHud = !showRunHud;
+                }
             }
         }
 
@@ -127,6 +155,27 @@ namespace DriftGame.UI
             {
                 padding = new RectOffset(12, 12, 10, 10)
             };
+
+            pauseHeaderStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 21,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter
+            };
+            pauseHeaderStyle.normal.textColor = new Color(0.95f, 0.97f, 1.0f);
+
+            pauseSectionStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 13,
+                fontStyle = FontStyle.Bold
+            };
+            pauseSectionStyle.normal.textColor = new Color(1.0f, 0.62f, 0.22f);
+
+            pauseKeyStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12
+            };
+            pauseKeyStyle.normal.textColor = new Color(0.84f, 0.89f, 0.96f);
 
             runHudTitleStyle = new GUIStyle(GUI.skin.label)
             {
@@ -173,7 +222,7 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Drift | V/B — Wycieraczki | T/G — Szyby | L — Światła | H/,/. — Kierunki | U — HUD | K — Drift-Look | J — Clipping Zones | TAB — Wynik | C — Kamera",
+                    "W/S/A/D — Drift | P — Zapłon V8 | V/B — Wycieraczki | T/G — Szyby | L — Światła | H/,/. — Kierunki | U — HUD | K — Drift-Look | J — Strefy | ESC — Menu",
                     hintStyle);
                 GUI.color = prev;
             }
@@ -185,8 +234,11 @@ namespace DriftGame.UI
                 if (cockpit == null) cockpit = car.GetComponent<BmwCockpitController>();
                 if (turnSignals == null) turnSignals = car.GetComponent<BmwTurnSignals>();
                 if (mViewHud == null) mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
+                if (carAudio == null) carAudio = car.GetComponent<ProceduralCarAudio>();
+                if (frostAndScuffs == null) frostAndScuffs = car.GetComponent<BmwFrostAndBankScuffs>();
                 if (clipZones == null) clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
+            if (snowfallRig == null) snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
 
             // Brief minimalist toast for any cockpit toggle
             string toastText = null;
@@ -265,10 +317,180 @@ namespace DriftGame.UI
                 GUI.Label(new Rect(r.x, r.y + 100f, r.width, 28f), "Naciśnij [R] lub [Enter], aby wrócić na leśną drogę", failureSubStyle);
             }
 
-            if (showEffectsInspector)
+            if (showPauseMenu)
+            {
+                DrawPauseSettingsMenu();
+            }
+            else if (showEffectsInspector)
             {
                 DrawEffectsInspector();
             }
+        }
+
+        private void DrawPauseSettingsMenu()
+        {
+            // Soft dark dim backdrop over the paused winter forest scene
+            Color prevCol = GUI.color;
+            GUI.color = new Color(0.01f, 0.02f, 0.05f, 0.62f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = prevCol;
+
+            float w = Mathf.Min(680f, Screen.width - 40f);
+            float h = Mathf.Min(560f, Screen.height - 40f);
+            Rect r = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
+
+            Color prevBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.04f, 0.06f, 0.10f, 0.96f);
+            GUI.Box(r, GUIContent.none, panelStyle);
+            GUI.backgroundColor = prevBg;
+
+            GUILayout.BeginArea(new Rect(r.x + 22f, r.y + 16f, r.width - 44f, r.height - 32f));
+            GUILayout.Label("BMW M5 F10 WINTER DRIFT  —  MENU PAUZY", pauseHeaderStyle);
+            GUILayout.Space(8f);
+
+            GUILayout.BeginHorizontal();
+
+            // LEFT COLUMN: Live Audio, Steering, Weather & Car Controls
+            GUILayout.BeginVertical(GUILayout.Width(r.width * 0.54f - 28f));
+
+            GUILayout.Label("DŹWIĘK I STEROWANIE", pauseSectionStyle);
+            if (carAudio != null)
+            {
+                GUILayout.Label($"Głośność silnika V8: {Mathf.RoundToInt(carAudio.engineVolumeScale * 100f)}%", pauseKeyStyle);
+                float newEng = GUILayout.HorizontalSlider(carAudio.engineVolumeScale, 0f, 1.5f);
+                if (Mathf.Abs(newEng - carAudio.engineVolumeScale) > 0.001f)
+                {
+                    carAudio.engineVolumeScale = newEng;
+                    PlayerPrefs.SetFloat("BMW_WinterDrift_EngVol", newEng);
+                }
+
+                GUILayout.Label($"Głośność otoczenia / śniegu: {Mathf.RoundToInt(carAudio.ambientVolumeScale * 100f)}%", pauseKeyStyle);
+                float newAmb = GUILayout.HorizontalSlider(carAudio.ambientVolumeScale, 0f, 1.5f);
+                if (Mathf.Abs(newAmb - carAudio.ambientVolumeScale) > 0.001f)
+                {
+                    carAudio.ambientVolumeScale = newAmb;
+                    PlayerPrefs.SetFloat("BMW_WinterDrift_AmbVol", newAmb);
+                }
+            }
+
+            if (car != null)
+            {
+                GUILayout.Label($"Czułość kierownicy: {car.steeringSensitivity:0.00}×", pauseKeyStyle);
+                float newSens = GUILayout.HorizontalSlider(car.steeringSensitivity, 0.55f, 1.65f);
+                if (Mathf.Abs(newSens - car.steeringSensitivity) > 0.001f)
+                {
+                    car.steeringSensitivity = newSens;
+                    PlayerPrefs.SetFloat("BMW_WinterDrift_SteerSens", newSens);
+                }
+            }
+
+            GUILayout.Space(8f);
+            GUILayout.Label("USTAWIENIA JAZDY I AUTA", pauseSectionStyle);
+
+            if (car != null)
+            {
+                string transLabel = car.manualTransmission ? "Skrzynia: MANUALNA (Z / X)" : "Skrzynia: AUTOMAT M-DCT";
+                if (GUILayout.Button(transLabel, GUILayout.Height(26f)))
+                    car.manualTransmission = !car.manualTransmission;
+
+                string ignLabel = car.EngineRunning ? "Zapłon V8: URUCHOMIONY  (Kliknij, aby zgasić)" : "Zapłon V8: WYŁĄCZONY  (Kliknij, aby odpalić)";
+                if (GUILayout.Button(ignLabel, GUILayout.Height(26f)))
+                {
+                    SetPauseMenuOpen(false);
+                    car.ToggleEngineIgnition();
+                }
+            }
+
+            if (cockpit != null)
+            {
+                string dlLabel = cockpit.driftLookEnabled ? "Kamera Drift Look-to-Apex [K]: WŁĄCZONA" : "Kamera Drift Look-to-Apex [K]: WYŁĄCZONA";
+                if (GUILayout.Button(dlLabel, GUILayout.Height(26f)))
+                    cockpit.driftLookEnabled = !cockpit.driftLookEnabled;
+            }
+
+            if (mViewHud != null)
+            {
+                string hudLabel = mViewHud.hudVisible ? "Head-Up Display M-View [U]: WŁĄCZONY" : "Head-Up Display M-View [U]: WYŁĄCZONY";
+                if (GUILayout.Button(hudLabel, GUILayout.Height(26f)))
+                    mViewHud.hudVisible = !mViewHud.hudVisible;
+            }
+
+            if (clipZones != null)
+            {
+                string czLabel = clipZones.clippingZonesEnabled ? "Strefy Clipping Zones [J]: WŁĄCZONE" : "Strefy Clipping Zones [J]: WYŁĄCZONE";
+                if (GUILayout.Button(czLabel, GUILayout.Height(26f)))
+                    clipZones.SetClippingZonesEnabled(!clipZones.clippingZonesEnabled);
+            }
+
+            GUILayout.Space(8f);
+            GUILayout.Label("POGODA I ZIMA", pauseSectionStyle);
+            if (snowfallRig != null)
+            {
+                GUILayout.BeginHorizontal();
+                string[] wNames = { "Lekki śnieg", "Normalny", "Zamieć" };
+                for (int wi = 0; wi < 3; wi++)
+                {
+                    bool active = snowfallRig.weatherPreset == wi;
+                    Color prevB = GUI.backgroundColor;
+                    if (active) GUI.backgroundColor = new Color(0.95f, 0.52f, 0.14f, 1f);
+                    if (GUILayout.Button(wNames[wi], GUILayout.Height(26f)))
+                    {
+                        snowfallRig.weatherPreset = wi;
+                        if (frostAndScuffs != null)
+                            frostAndScuffs.weatherIntensityMultiplier = wi == 0 ? 0.45f : (wi == 2 ? 1.85f : 1.0f);
+                    }
+                    GUI.backgroundColor = prevB;
+                }
+                GUILayout.EndHorizontal();
+            }
+
+            if (frostAndScuffs != null)
+            {
+                int frostPct = Mathf.RoundToInt(frostAndScuffs.FrostAmount * 100f);
+                if (GUILayout.Button($"Otrzep szron i śnieg z karoserii ({frostPct}%)", GUILayout.Height(26f)))
+                    frostAndScuffs.ShakeOffSnow();
+            }
+
+            GUILayout.EndVertical();
+
+            GUILayout.Space(18f);
+
+            // RIGHT COLUMN: Clean Controls Cheatsheet
+            GUILayout.BeginVertical();
+            GUILayout.Label("SKRÓTY KLAWISZOWE", pauseSectionStyle);
+            GUILayout.Label("W / S / A / D  —  Gaz / Hamulec / Skręt", pauseKeyStyle);
+            GUILayout.Label("Spacja  —  Hamulec ręczny", pauseKeyStyle);
+            GUILayout.Label("Lewy Shift  —  Sprzęgło (Clutch Kick)", pauseKeyStyle);
+            GUILayout.Label("P  —  Zapłon / Zimny start V8", pauseKeyStyle);
+            GUILayout.Label("M  —  Automat / Manual (Z / X biegi)", pauseKeyStyle);
+            GUILayout.Label("L  —  Światła (Mijania / Długie / Wył.)", pauseKeyStyle);
+            GUILayout.Label("H / , / .  —  Awaryjne / Kierunkowskazy", pauseKeyStyle);
+            GUILayout.Label("V / B  —  Tryb / Wyłącz wycieraczki", pauseKeyStyle);
+            GUILayout.Label("T / G (trzymaj)  —  Szyby w górę / dół", pauseKeyStyle);
+            GUILayout.Label("I  —  Jasność podświetlenia kokpitu", pauseKeyStyle);
+            GUILayout.Label("U  —  Włącz / Ukryj M-View HUD", pauseKeyStyle);
+            GUILayout.Label("K  —  Kamera Drift Look-to-Apex", pauseKeyStyle);
+            GUILayout.Label("J  —  Strefy Clipping Zones", pauseKeyStyle);
+            GUILayout.Label("LPM (trzymaj)  —  Rozglądanie myszą", pauseKeyStyle);
+            GUILayout.Label("C  —  Kamera (Kokpit / Maska / Zewn.)", pauseKeyStyle);
+            GUILayout.Label("TAB  —  Panel wyniku i czasu", pauseKeyStyle);
+            GUILayout.Label("R  —  Powrót na drogę  |  F1 — 12 efektów", pauseKeyStyle);
+            GUILayout.EndVertical();
+
+            GUILayout.EndHorizontal();
+
+            GUILayout.FlexibleSpace();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("WZNÓW JAZDĘ  [ESC]", GUILayout.Height(36f)))
+                SetPauseMenuOpen(false);
+            if (car != null && GUILayout.Button("POWRÓT NA TRASĘ  [R]", GUILayout.Height(36f), GUILayout.Width(200f)))
+            {
+                SetPauseMenuOpen(false);
+                car.RespawnOnTrack();
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.EndArea();
         }
 
         private void DrawDriftAndLapRunHud()

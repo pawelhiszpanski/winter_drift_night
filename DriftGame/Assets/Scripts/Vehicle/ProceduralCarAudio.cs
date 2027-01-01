@@ -32,6 +32,10 @@ namespace DriftGame.Vehicle
         public float engineVolume = 0.44f;
         [Range(0f, 1.0f)]
         public float snowVolume = 0.26f;
+        [Range(0f, 1.5f)]
+        public float engineVolumeScale = 1.0f;
+        [Range(0f, 1.5f)]
+        public float ambientVolumeScale = 1.0f;
 
         private const int PipeBufSize = 1024;
         private const int PipeBufMask = PipeBufSize - 1;
@@ -105,6 +109,9 @@ namespace DriftGame.Vehicle
         private float windowThudEnv;
         private double windowThudPhase;
         private float prevStopThudPulse;
+        private float engineRunGain = 1.0f;
+        private double starterPhase;
+        private double starterPulsePhase;
 
         // Cached biquad filter coefficients (refreshed every 64 samples)
         private BiquadCoeffs cSub, cBulgot, cBark, cLp1, cLp2, cPopBp;
@@ -129,6 +136,11 @@ namespace DriftGame.Vehicle
         private volatile float snapSuspImpactPulse;
         private volatile int snapRelayCounter;
         private volatile int snapRelayIsOn;
+        private volatile int snapEngineRunning = 1;
+        private volatile int snapCranking;
+        private volatile int snapPaused;
+        private volatile float snapEngVolScale = 1.0f;
+        private volatile float snapAmbVolScale = 1.0f;
         private volatile int snapInitialized;
 
         private struct BiquadCoeffs
@@ -160,6 +172,10 @@ namespace DriftGame.Vehicle
             pipeR = new float[PipeBufSize];
             cPopBp = MakeBandPassBiquad(310f, 1.6f, (float)sampleRate);
             UpdateFilterCoefficients(780f, 0f, 0f);
+            engineVolumeScale = PlayerPrefs.GetFloat("BMW_WinterDrift_EngVol", 1.0f);
+            ambientVolumeScale = PlayerPrefs.GetFloat("BMW_WinterDrift_AmbVol", 1.0f);
+            snapEngVolScale = engineVolumeScale;
+            snapAmbVolScale = ambientVolumeScale;
             snapInitialized = 1;
 
             audioSource = GetComponent<AudioSource>();
@@ -206,6 +222,11 @@ namespace DriftGame.Vehicle
                 snapRelayCounter = turnSignals.RelayClickCounter;
                 snapRelayIsOn = turnSignals.LastClickWasOn ? 1 : 0;
             }
+            snapEngineRunning = car.EngineRunning ? 1 : 0;
+            snapCranking = car.IsCrankingStarter ? 1 : 0;
+            snapPaused = Time.timeScale < 0.01f ? 1 : 0;
+            snapEngVolScale = Mathf.Clamp(engineVolumeScale, 0f, 1.5f);
+            snapAmbVolScale = Mathf.Clamp(ambientVolumeScale, 0f, 1.5f);
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -213,7 +234,15 @@ namespace DriftGame.Vehicle
             if (snapInitialized == 0 || pipeL == null)
                 return;
 
+            if (snapPaused != 0)
+            {
+                Array.Clear(data, 0, data.Length);
+                return;
+            }
+
             float targetRpm = Mathf.Clamp(snapRpm, 680f, 7600f);
+            bool engineRunning = snapEngineRunning != 0;
+            bool cranking = snapCranking != 0;
             float targetThrottle = Mathf.Clamp01(snapThrottle);
             float speedKmh = Mathf.Max(0f, snapSpeedKmh);
             float tireSlip = Mathf.Clamp01(snapTireSlip);
@@ -233,8 +262,8 @@ namespace DriftGame.Vehicle
             bool relayIsOn = snapRelayIsOn != 0;
             // Opening the side windows in cockpit smoothly opens up the raw V8 exhaust & snow acoustics!
             float acousticOpenness = exterior ? 1.0f : windowOpen * 0.78f;
-            float engVol = engineVolume;
-            float snwVol = snowVolume;
+            float engVol = engineVolume * snapEngVolScale;
+            float snwVol = snowVolume * snapAmbVolScale;
 
             if (windowStopPulse > 0.5f && prevStopThudPulse <= 0.5f)
             {
@@ -535,9 +564,30 @@ namespace DriftGame.Vehicle
                     windowThudEnv *= 0.9965f;
                 }
 
-                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * Mathf.Lerp(0.92f, 1.12f, acousticOpenness) * engVol;
-                float outL = TanhFast(cleanL * volContour + envSnow + windowFx);
-                float outR = TanhFast(cleanR * volContour + envSnow + windowFx);
+                // Smooth V8 running envelope (mutes cleanly to 0 when ignition is OFF via [P]!) + BMW S63 starter crank!
+                float targetRun = engineRunning ? 1.0f : 0.0f;
+                engineRunGain += (targetRun - engineRunGain) * (engineRunning ? 0.0022f : 0.00055f);
+
+                float starterFx = 0f;
+                if (cranking)
+                {
+                    // Authentic BMW S63 high-compression V8 starter motor rhythm (~5.2 Hz compression chugs + 290 Hz geared whine)
+                    starterPulsePhase += 5.2 * (6.2831853 * invSr);
+                    if (starterPulsePhase > 6.2831853) starterPulsePhase -= 6.2831853;
+                    float compCycle = 0.42f + 0.58f * (0.5f + 0.5f * Mathf.Sin((float)starterPulsePhase));
+                    float gearPitch = 285f + compCycle * 58f;
+                    starterPhase += gearPitch * (6.2831853 * invSr);
+                    if (starterPhase > 6.2831853) starterPhase -= 6.2831853;
+                    float whine = Mathf.Sin((float)starterPhase) * 0.55f
+                                + Mathf.Sin((float)(starterPhase * 2.0)) * 0.30f
+                                + Mathf.Sin((float)(starterPhase * 3.0)) * 0.12f;
+                    float chug = Mathf.Sin((float)starterPulsePhase * 2f) * 0.35f + turbLp2 * 0.45f;
+                    starterFx = (whine * compCycle * 0.12f + chug * 0.11f) * engVol * Mathf.Lerp(0.85f, 1.15f, acousticOpenness);
+                }
+
+                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * Mathf.Lerp(0.92f, 1.12f, acousticOpenness) * engVol * engineRunGain;
+                float outL = TanhFast(cleanL * volContour + starterFx + envSnow + windowFx);
+                float outR = TanhFast(cleanR * volContour + starterFx + envSnow + windowFx);
 
                 if (channels >= 2)
                 {

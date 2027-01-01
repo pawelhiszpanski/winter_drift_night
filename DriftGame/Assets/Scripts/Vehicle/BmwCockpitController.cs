@@ -104,6 +104,9 @@ namespace DriftGame.Vehicle
         private BmwExhaustEffects exhaustEffects;
         private BmwBrakeGlowAndSnowFX brakeGlowAndSnowFx;
         private DriftGame.Environment.WinterAtmosphereAndClipZones atmosphereAndClipZones;
+        private DriftGame.Environment.BmwBlackIceSystem blackIceSystem;
+        private BmwFrostAndBankScuffs frostAndBankScuffs;
+        private DriftGame.Environment.SnowfallFollowCamera snowfallRig;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -212,6 +215,27 @@ namespace DriftGame.Vehicle
                 atmosphereAndClipZones.track = car != null ? car.track : null;
             }
             atmosphereAndClipZones.InitializeAtmosphereAndZones();
+
+            // Auto-attach Feature #6: slippery glazed Black Ice patches on selected sweeping bends
+            blackIceSystem = GetComponent<DriftGame.Environment.BmwBlackIceSystem>();
+            if (blackIceSystem == null)
+            {
+                blackIceSystem = gameObject.AddComponent<DriftGame.Environment.BmwBlackIceSystem>();
+                blackIceSystem.track = car != null ? car.track : null;
+            }
+            blackIceSystem.InitializeBlackIce();
+            if (car != null) car.blackIceSystem = blackIceSystem;
+
+            // Auto-attach Feature #10: progressive winter frost on hood/bumpers + snowbank impact scuff dents
+            frostAndBankScuffs = GetComponent<BmwFrostAndBankScuffs>();
+            if (frostAndBankScuffs == null)
+            {
+                frostAndBankScuffs = gameObject.AddComponent<BmwFrostAndBankScuffs>();
+                frostAndBankScuffs.car = car;
+            }
+            frostAndBankScuffs.InitializeFrostAndScuffs();
+
+            snowfallRig = FindFirstObjectByType<DriftGame.Environment.SnowfallFollowCamera>();
 
             CacheBaseHeadlightSettings();
             ApplyHeadlightMode();
@@ -344,8 +368,11 @@ namespace DriftGame.Vehicle
 
         private void LateUpdate()
         {
-            if (car == null) return;
+            if (car == null || Time.deltaTime <= 0.00001f) return;
             float dt = Mathf.Max(0.0001f, Time.deltaTime);
+
+            if (snowfallRig != null)
+                snowfallRig.highBeamBoost = IsHighBeamActive ? 1.0f : (headlightMode == 0 ? 0.35f : 0.0f);
 
             HandleShortcuts(dt);
             UpdateMouseLook(dt);
@@ -542,17 +569,20 @@ namespace DriftGame.Vehicle
             displayedSpeedKmh = Mathf.Lerp(displayedSpeedKmh, car.SpeedKmh, needleSmooth);
             displayedRpm = Mathf.Lerp(displayedRpm, car.CurrentRpm, needleSmooth);
 
+            // Authentic BMW M5 F10 ignition needle Gauge Sweep (0 -> max -> 0 on startup / [P] ignition!)
+            float sweepOverride = car.GaugeSweep01;
+
             if (speedNeedlePivot != null)
             {
                 float scaledKmh = displayedSpeedKmh * Mathf.Max(0.1f, speedometerVisualScale);
-                float speedT = Mathf.Clamp01(scaledKmh / Mathf.Max(10f, maxSpeedGaugeKmh));
+                float speedT = Mathf.Max(Mathf.Clamp01(scaledKmh / Mathf.Max(10f, maxSpeedGaugeKmh)), sweepOverride);
                 float sweep = -speedT * maxSpeedSweepDeg;
                 speedNeedlePivot.localRotation = speedNeedleBaseLocalRot * Quaternion.AngleAxis(sweep, needleLocalAxis);
             }
 
             if (tachNeedlePivot != null)
             {
-                float rpmT = Mathf.Clamp01(displayedRpm / Mathf.Max(1000f, maxTachGaugeRpm));
+                float rpmT = Mathf.Max(Mathf.Clamp01(displayedRpm / Mathf.Max(1000f, maxTachGaugeRpm)), sweepOverride);
                 float sweep = -rpmT * maxTachSweepDeg;
                 tachNeedlePivot.localRotation = tachNeedleBaseLocalRot * Quaternion.AngleAxis(sweep, needleLocalAxis);
             }

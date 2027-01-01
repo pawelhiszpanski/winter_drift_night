@@ -276,7 +276,9 @@ namespace DriftGame.Vehicle
 
             if (hudRenderer != null)
             {
-                bool showHudNow = hudVisible && (cockpit == null || !cockpit.IsExteriorCamera);
+                bool showHudNow = hudVisible
+                    && (cockpit == null || !cockpit.IsExteriorCamera)
+                    && (car.EngineRunning || car.IsCrankingStarter);
                 if (hudRenderer.enabled != showHudNow)
                     hudRenderer.enabled = showHudNow;
             }

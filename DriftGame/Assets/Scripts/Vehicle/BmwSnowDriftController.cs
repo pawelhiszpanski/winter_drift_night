@@ -47,6 +47,11 @@ namespace DriftGame.Vehicle
 
         [Header("Track Reference")]
         public WinterForestTrack track;
+        public BmwBlackIceSystem blackIceSystem;
+
+        [Header("Steering & Ignition")]
+        [Range(0.5f, 1.8f)]
+        public float steeringSensitivity = 1.0f;
 
         [Header("Wheels (FL, FR, RL, RR)")]
         public WheelAxlePoint[] wheels = new WheelAxlePoint[4];
@@ -168,6 +173,11 @@ namespace DriftGame.Vehicle
         public float SuspensionImpactPulse { get; private set; }
         public bool IsFailedOffTrack { get; private set; }
         public string FailureReason { get; private set; } = string.Empty;
+        public bool EngineRunning { get; private set; } = true;
+        public bool IsCrankingStarter { get; private set; }
+        public bool IsOnBlackIce { get; private set; }
+        /// <summary>0..1 animated BMW M5 F10 needle sweep pulse on ignition ON (0 -> 1 -> 0).</summary>
+        public float GaugeSweep01 { get; private set; }
         public float ThrottleInput { get; private set; }
         public float BrakeInput { get; private set; }
         public bool HandbrakeActive { get; private set; }
@@ -198,6 +208,10 @@ namespace DriftGame.Vehicle
         private float revLimiterHoldTimer;
         private float smoothedManualSteer;
         private float engineFlywheelRpm = 850f;
+        private float starterCrankTimer;
+        private float coldStartWarmupTimer;
+        private float gaugeSweepTimer = 0.88f; // Play iconic BMW M5 gauge needle sweep on first start!
+        private float engineOffRemindCooldown;
 
         private void Awake()
         {
@@ -213,6 +227,10 @@ namespace DriftGame.Vehicle
 
             if (track == null)
                 track = FindFirstObjectByType<WinterForestTrack>();
+            if (blackIceSystem == null)
+                blackIceSystem = FindFirstObjectByType<BmwBlackIceSystem>();
+
+            steeringSensitivity = PlayerPrefs.GetFloat("BMW_WinterDrift_SteerSens", 1.0f);
 
             // Keep rear brake & reverse light ground spill compact and realistic right behind the bumper!
             if (brakeLights != null)
@@ -266,17 +284,77 @@ namespace DriftGame.Vehicle
         private void Update()
         {
             float dt = Time.deltaTime;
+            if (dt <= 0.00001f) return; // Cleanly paused when [ESC] Pause Menu is open!
+
             if (ModeNotificationTimer > 0f)
                 ModeNotificationTimer = Mathf.Max(0f, ModeNotificationTimer - dt);
             if (LapBannerTimer > 0f)
                 LapBannerTimer = Mathf.Max(0f, LapBannerTimer - dt);
             if (SuspensionImpactPulse > 0f)
                 SuspensionImpactPulse = Mathf.Max(0f, SuspensionImpactPulse - dt * 5.5f);
+            if (engineOffRemindCooldown > 0f)
+                engineOffRemindCooldown = Mathf.Max(0f, engineOffRemindCooldown - dt);
 
+            UpdateEngineIgnitionAndSweep(dt);
             ReadPlayerInput(dt);
             UpdateWheelVisuals(dt);
             UpdateParticlesAndBrakeLights(dt);
             UpdateDistanceAndDriftScoring(dt);
+        }
+
+        public void ToggleEngineIgnition()
+        {
+            if (EngineRunning || IsCrankingStarter)
+            {
+                EngineRunning = false;
+                IsCrankingStarter = false;
+                starterCrankTimer = 0f;
+                coldStartWarmupTimer = 0f;
+                ModeNotificationText = "ZAPŁON V8: WYŁĄCZONY  [P]";
+                ModeNotificationTimer = 2.4f;
+            }
+            else
+            {
+                IsCrankingStarter = true;
+                starterCrankTimer = 0.58f;
+                gaugeSweepTimer = 0.90f;
+                ModeNotificationText = "ZIMNY START S63 V8...  [P]";
+                ModeNotificationTimer = 2.4f;
+            }
+        }
+
+        private void UpdateEngineIgnitionAndSweep(float dt)
+        {
+            if (gaugeSweepTimer > 0f)
+            {
+                gaugeSweepTimer = Mathf.Max(0f, gaugeSweepTimer - dt);
+                float p = 1f - (gaugeSweepTimer / 0.90f);
+                GaugeSweep01 = Mathf.Sin(Mathf.Clamp01(p) * Mathf.PI);
+            }
+            else
+            {
+                GaugeSweep01 = 0f;
+            }
+
+            if (IsCrankingStarter)
+            {
+                starterCrankTimer -= dt;
+                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, 340f, 1f - Mathf.Exp(-14f * dt));
+                CurrentRpm = engineFlywheelRpm;
+                if (starterCrankTimer <= 0f)
+                {
+                    IsCrankingStarter = false;
+                    EngineRunning = true;
+                    coldStartWarmupTimer = 4.6f;
+                    // Authentic frosty -6°C BMW M5 S63 cold-start flare bark (~2250 RPM -> 1380 -> 850 RPM)!
+                    engineFlywheelRpm = 2250f;
+                    CurrentRpm = 2250f;
+                }
+            }
+            else if (coldStartWarmupTimer > 0f)
+            {
+                coldStartWarmupTimer = Mathf.Max(0f, coldStartWarmupTimer - dt);
+            }
         }
 
         private void FixedUpdate()
@@ -309,6 +387,8 @@ namespace DriftGame.Vehicle
                 toggleTransPressed = kb.mKey.wasPressedThisFrame;
                 shiftUpPressed = kb.xKey.wasPressedThisFrame;
                 shiftDownPressed = kb.zKey.wasPressedThisFrame;
+                if (kb.pKey.wasPressedThisFrame)
+                    ToggleEngineIgnition();
             }
 
             var pad = Gamepad.current;
@@ -384,14 +464,22 @@ namespace DriftGame.Vehicle
             }
             wasClutchPressed = clutch;
 
-            ThrottleInput = Mathf.Clamp01(rawThrottle);
+            if (!EngineRunning && !IsCrankingStarter && rawThrottle > 0.25f && engineOffRemindCooldown <= 0f)
+            {
+                ModeNotificationText = "SILNIK WYŁĄCZONY — NACIŚNIJ [P], ABY ODPALIĆ V8";
+                ModeNotificationTimer = 2.2f;
+                engineOffRemindCooldown = 2.5f;
+            }
+
+            ThrottleInput = EngineRunning ? Mathf.Clamp01(rawThrottle) : 0f;
             BrakeInput = Mathf.Clamp01(rawBrake);
             HandbrakeActive = handbrake;
             ClutchPressed = clutch;
             RawSteerInput = Mathf.Clamp(rawSteer, -1f, 1f);
 
-            // Smooth digital A/D steer ramp (crisp turn-in, snappy opposite-lock transitions, never binary-jerky)
-            float rampRate = Mathf.Abs(RawSteerInput) > 0.05f ? 11.5f : 14.5f;
+            // Smooth digital A/D steer ramp scaled cleanly by [ESC] Steering Sensitivity slider!
+            float sens = Mathf.Clamp(steeringSensitivity, 0.5f, 1.8f);
+            float rampRate = (Mathf.Abs(RawSteerInput) > 0.05f ? 11.5f : 14.5f) * sens;
             smoothedManualSteer = Mathf.MoveTowards(smoothedManualSteer, RawSteerInput, rampRate * dt);
 
             UpdateDriftSteeringRack(dt);
@@ -646,10 +734,14 @@ namespace DriftGame.Vehicle
                                 || (wantsReverse && reverseInput > 0.02f && !ClutchPressed && !HandbrakeActive);
             bool parkedAutoHold = groundedCount >= 2 && !hasDriveRequest && SpeedKmh < 2.2f && !IsFailedOffTrack;
 
-            // 4. Pacejka Combined-Slip Winter Snow Tire Model + 4x Wheel-Spin Sub-Stepping
+            // 4. Pacejka Combined-Slip Winter Snow Tire Model + 4x Wheel-Spin Sub-Stepping + Black Ice Grip Drop
             float sumRearSpinRatio = 0f;
             float sumRearLatSlip = 0f;
             int rearGrounded = 0;
+            float maxBlackIceFrame = 0f;
+
+            if (blackIceSystem == null)
+                blackIceSystem = FindFirstObjectByType<BmwBlackIceSystem>();
 
             float reverseSpeedLimiter = 1f - ProceduralNoise.SmoothRange(maxReverseSpeedKmh - 8f, maxReverseSpeedKmh, SpeedKmh);
 
@@ -692,10 +784,13 @@ namespace DriftGame.Vehicle
                     : 0f;
                 float trailMod = w.isFront ? (1f + trailBrakeFactor * 0.14f) : (1f - trailBrakeFactor * 0.14f);
 
+                float blackIce = blackIceSystem != null ? blackIceSystem.QueryBlackIceAt(w.contactPoint) : 0f;
+                if (blackIce > maxBlackIceFrame) maxBlackIceFrame = blackIce;
+
                 float surfaceMod = Mathf.Lerp(1.03f, 0.86f, w.rutIceFactor)
                                    * Mathf.Lerp(1.0f, 0.66f, Mathf.Clamp01(w.snowbankDepth));
-                float muLat = (w.isFront ? frontSnowMu : rearSnowMu) * surfaceMod * trailMod;
-                float muLong = snowLongitudinalMu * surfaceMod;
+                float muLat = (w.isFront ? frontSnowMu : rearSnowMu) * surfaceMod * trailMod * Mathf.Lerp(1.0f, 0.72f, blackIce);
+                float muLong = snowLongitudinalMu * surfaceMod * Mathf.Lerp(1.0f, 0.78f, blackIce);
                 float maxLatFriction = muLat * w.normalLoad;
                 float maxLongFriction = muLong * w.normalLoad;
 
@@ -995,7 +1090,8 @@ namespace DriftGame.Vehicle
                 }
             }
 
-            // 8. Live drift & wheelspin telemetry
+            // 8. Live drift, black-ice & wheelspin telemetry
+            IsOnBlackIce = maxBlackIceFrame > 0.22f;
             IsDrifting = groundedCount >= 2 && SpeedKmh > 18f && Mathf.Abs(DriftAngleDeg) > 10f && !IsFailedOffTrack;
             float avgSpin = rearGrounded > 0 ? sumRearSpinRatio / rearGrounded : 0f;
             float avgLatSlipDeg = rearGrounded > 0 ? (sumRearLatSlip / rearGrounded) * Mathf.Rad2Deg : 0f;
@@ -1042,6 +1138,21 @@ namespace DriftGame.Vehicle
 
         private void UpdateDrivetrainAndRpm(float dt, bool wantsReverse, float reverseInput)
         {
+            if (!EngineRunning)
+            {
+                if (!IsCrankingStarter)
+                {
+                    engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, 0f, 1f - Mathf.Exp(-6.5f * dt));
+                    if (engineFlywheelRpm < 15f) engineFlywheelRpm = 0f;
+                    CurrentRpm = engineFlywheelRpm;
+                }
+                IsHittingRevLimiter = false;
+                return;
+            }
+
+            // Frosty -6°C cold-start fast-idle settle (1420 -> 850 RPM over 4.6 seconds)
+            float activeIdleRpm = idleRpm + Mathf.Clamp01(coldStartWarmupTimer / 4.6f) * 560f;
+
             float activeRatio = CurrentGear == -1
                 ? ReverseGearRatio
                 : GearRatios[Mathf.Clamp(CurrentGear - 1, 0, GearRatios.Length - 1)];
@@ -1067,21 +1178,21 @@ namespace DriftGame.Vehicle
             if (ClutchPressed || HandbrakeActive)
             {
                 float targetFreeRpm = activeThrottle > 0.05f
-                    ? Mathf.Lerp(idleRpm + 800f, redlineRpm, activeThrottle)
-                    : idleRpm + Mathf.Sin(Time.time * 5.2f) * 20f;
+                    ? Mathf.Lerp(activeIdleRpm + 800f, redlineRpm, activeThrottle)
+                    : activeIdleRpm + Mathf.Sin(Time.time * 5.2f) * 20f;
                 float revRate = activeThrottle > 0.05f ? 11f : 4.5f;
                 engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, targetFreeRpm, 1f - Mathf.Exp(-revRate * dt));
             }
             else
             {
                 // Realistic M-DCT clutch engagement at launch (< 2400 RPM) and crisp lock-up above launch
-                float launchSlipRpm = activeThrottle > 0.05f ? Mathf.Lerp(idleRpm, 2800f, activeThrottle) : idleRpm;
+                float launchSlipRpm = activeThrottle > 0.05f ? Mathf.Lerp(activeIdleRpm, 2800f, activeThrottle) : activeIdleRpm;
                 float targetEngineRpm = Mathf.Max(wheelCoupledRpm, launchSlipRpm);
                 if (SpeedKmh < 1.5f && activeThrottle < 0.05f)
-                    targetEngineRpm = idleRpm + Mathf.Sin(Time.time * 5.5f) * 22f;
+                    targetEngineRpm = activeIdleRpm + Mathf.Sin(Time.time * 5.5f) * 22f;
 
-                float trackRate = targetEngineRpm > engineFlywheelRpm ? 16f : 10f;
-                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, Mathf.Clamp(targetEngineRpm, idleRpm, redlineRpm + 140f), 1f - Mathf.Exp(-trackRate * dt));
+                float trackRate = targetEngineRpm > engineFlywheelRpm ? 16f : (coldStartWarmupTimer > 3.8f ? 3.2f : 10f);
+                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, Mathf.Clamp(targetEngineRpm, activeIdleRpm, redlineRpm + 140f), 1f - Mathf.Exp(-trackRate * dt));
             }
 
             // Rev-limiter bounce near 7200 RPM (authentic BMW M5 V8 sound & tach bounce!)
@@ -1139,7 +1250,7 @@ namespace DriftGame.Vehicle
 
         private float ComputeRearAxleDriveTorque(bool wantsReverse, float reverseInput)
         {
-            if (ClutchPressed || HandbrakeActive || shiftTorqueCutTimer > 0f || IsFailedOffTrack)
+            if (!EngineRunning || ClutchPressed || HandbrakeActive || shiftTorqueCutTimer > 0f || IsFailedOffTrack)
                 return 0f;
 
             // S63 4.4L Twin-Turbo V8 broad flat torque plateau (strong from 1800 RPM right to 6900 RPM)
@@ -1251,6 +1362,9 @@ namespace DriftGame.Vehicle
             smoothedManualSteer = 0f;
             DriftAngleDeg = 0f;
             CurrentGear = 1;
+            EngineRunning = true;
+            IsCrankingStarter = false;
+            starterCrankTimer = 0f;
             reverseEngageHoldTimer = 0f;
             engineFlywheelRpm = idleRpm;
             CurrentRpm = idleRpm;

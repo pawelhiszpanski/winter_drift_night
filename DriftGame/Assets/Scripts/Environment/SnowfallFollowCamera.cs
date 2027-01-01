@@ -16,6 +16,9 @@ namespace DriftGame.Environment
         public Rigidbody targetBody;
         public float forwardLeadSeconds = 0.72f;
         public float heightOffset = 6.2f;
+        [Tooltip("0 = Lekki opad, 1 = Normalny, 2 = Gęsta zamieć (live controlled from [ESC] Pause Menu).")]
+        public int weatherPreset = 1;
+        [HideInInspector] public float highBeamBoost = 0.35f;
 
         private ParticleSystem mainSnowPs;
         private ParticleSystemRenderer mainSnowRenderer;
@@ -157,19 +160,32 @@ namespace DriftGame.Environment
                 : target.forward * 6.5f;
             transform.position = target.position + lead + Vector3.up * heightOffset;
 
+            // Weather intensity multiplier (0 = Light crisp snow, 1 = Standard night snowfall, 2 = Heavy Blizzard!)
+            float wRateMult = weatherPreset == 0 ? 0.42f : (weatherPreset == 2 ? 1.85f : 1.0f);
+            float wWindMult = weatherPreset == 0 ? 0.55f : (weatherPreset == 2 ? 1.65f : 1.0f);
+
             // Organic swirling night forest blizzard wind gusts + drift wake vortex
-            windPhase += Time.deltaTime * (0.45f + speedNorm * 0.65f);
-            float gustX = (Mathf.PerlinNoise(windPhase, 1.7f) - 0.5f) * (6.5f + speedNorm * 5.0f);
-            float gustZ = (Mathf.PerlinNoise(3.9f, windPhase * 0.85f) - 0.5f) * (6.5f + speedNorm * 5.0f);
-            float downDraft = -1.6f - speedNorm * 1.4f;
+            windPhase += Time.deltaTime * (0.45f + speedNorm * 0.65f) * wWindMult;
+            float gustX = (Mathf.PerlinNoise(windPhase, 1.7f) - 0.5f) * (6.5f + speedNorm * 5.0f) * wWindMult;
+            float gustZ = (Mathf.PerlinNoise(3.9f, windPhase * 0.85f) - 0.5f) * (6.5f + speedNorm * 5.0f) * wWindMult;
+            float downDraft = (-1.6f - speedNorm * 1.4f) * Mathf.Lerp(0.85f, 1.25f, weatherPreset * 0.5f);
 
             // Subtle cross-swirl when sliding sideways through snow
             Vector3 swirl = car != null
                 ? (-carVel * (0.14f + driftIntensity * 0.16f))
                 : Vector3.zero;
 
-            ApplyDynamicBlizzard(mainSnowPs, mainSnowRenderer, 500f + speedNorm * 580f + driftIntensity * 180f, gustX + swirl.x, downDraft, gustZ + swirl.z, speedNorm, driftIntensity, 1.0f);
-            ApplyDynamicBlizzard(closeBlizzardPs, closeBlizzardRenderer, 250f + speedNorm * 280f + driftIntensity * 140f, gustX * 1.2f + swirl.x * 1.25f, downDraft * 0.8f, gustZ * 1.2f + swirl.z * 1.25f, speedNorm, driftIntensity, 1.25f);
+            // Headlight high-beam glint subtly brightens close falling snowflakes directly ahead of the BMW!
+            if (closeBlizzardPs != null)
+            {
+                var cMain = closeBlizzardPs.main;
+                float flakeBright = Mathf.Lerp(0.84f, 1.0f, highBeamBoost);
+                float flakeAlpha = Mathf.Lerp(0.58f, 0.82f, highBeamBoost);
+                cMain.startColor = new Color(0.90f * flakeBright, 0.95f * flakeBright, 1.0f, flakeAlpha);
+            }
+
+            ApplyDynamicBlizzard(mainSnowPs, mainSnowRenderer, (500f + speedNorm * 580f + driftIntensity * 180f) * wRateMult, gustX + swirl.x, downDraft, gustZ + swirl.z, speedNorm, driftIntensity, 1.0f);
+            ApplyDynamicBlizzard(closeBlizzardPs, closeBlizzardRenderer, (250f + speedNorm * 280f + driftIntensity * 140f) * wRateMult, gustX * 1.2f + swirl.x * 1.25f, downDraft * 0.8f, gustZ * 1.2f + swirl.z * 1.25f, speedNorm, driftIntensity, 1.25f);
         }
 
         private static void ApplyDynamicBlizzard(

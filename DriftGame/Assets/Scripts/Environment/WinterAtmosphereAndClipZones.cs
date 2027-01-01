@@ -286,6 +286,13 @@ namespace DriftGame.Environment
             lmr.receiveShadows = false;
         }
 
+        public void SetClippingZonesEnabled(bool enabledState)
+        {
+            clippingZonesEnabled = enabledState;
+            if (clipZonesRoot != null)
+                clipZonesRoot.SetActive(clippingZonesEnabled);
+        }
+
         private void Update()
         {
             if (!initialized || mistRoot == null)
