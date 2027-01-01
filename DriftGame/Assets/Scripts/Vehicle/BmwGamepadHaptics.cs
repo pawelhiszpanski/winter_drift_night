@@ -64,23 +64,23 @@ namespace DriftGame.Vehicle
             float low = 0f;
             float high = 0f;
 
-            // 1. BMW S63 V8 Starter Cranking rhythm (5.2 Hz heavy compression pulses!)
+            // 1. BMW S63 V8 Starter Cranking rhythm (crisp & brief!) + short 0.5s catch-fire punch
             if (car.IsCrankingStarter)
             {
-                float crankPulse = 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(Time.time * 16.5f));
-                low += 0.34f * crankPulse;
-                high += 0.14f * crankPulse;
+                float crankPulse = 0.40f + 0.60f * Mathf.Abs(Mathf.Sin(Time.time * 15f));
+                low += 0.24f * crankPulse;
+                high += 0.08f * crankPulse;
             }
             else if (car.EngineRunning)
             {
-                // Subtle V8 torque load weight under heavy throttle + visceral cold-start V8 roar shake!
+                // Subtle V8 torque load weight under heavy throttle + brief 0.55s cold-start ignition catch punch!
                 float rpmNorm = Mathf.InverseLerp(850f, 7200f, car.CurrentRpm);
                 low += car.ThrottleInput * (0.045f + rpmNorm * 0.085f);
-                if (car.ColdStartBark01 > 0.05f)
+                if (car.ColdStartBark01 > 0.86f)
                 {
-                    float barkKick = car.ColdStartBark01 * car.ColdStartBark01;
-                    low += barkKick * 0.52f;
-                    high += barkKick * 0.16f;
+                    float catchT = Mathf.InverseLerp(0.86f, 1.0f, car.ColdStartBark01);
+                    low += catchT * 0.38f;
+                    high += catchT * 0.12f;
                 }
 
                 // Crisp rev-limiter stutter at 7200 RPM

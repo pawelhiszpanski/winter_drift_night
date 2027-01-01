@@ -96,12 +96,18 @@ namespace DriftGame.Vehicle
             foreach (var r in GetComponentsInChildren<Renderer>(true))
             {
                 string n = r.gameObject.name.ToLowerInvariant();
+                // Cover ALL exterior painted BMW M5 body panels uniformly (hood, roof, doors, fenders, side skirts, mirrors, trunk, wing, bumpers!)
                 bool isExteriorBody =
                     n.Contains("cockpit_hooda_body")
-                    || n.Contains("lod0_body_body__")
+                    || n.Contains("lod0_body_body")
                     || n.Contains("bumperfa_body")
                     || n.Contains("bumperra_body")
-                    || n.Contains("trunk_body");
+                    || n.Contains("trunk_body")
+                    || n.Contains("skirtla_body")
+                    || n.Contains("skirtra_body")
+                    || n.Contains("mirrorl_body")
+                    || n.Contains("mirrorr_body")
+                    || n.Contains("winga_body");
                 if (!isExteriorBody) continue;
 
                 var mf = r.GetComponent<MeshFilter>();
@@ -123,14 +129,19 @@ namespace DriftGame.Vehicle
                     if (area2 < 1e-7f) continue;
                     Vector3 fn = cross / area2;
 
+                    // Skip underside downward-facing chassis lip faces (underbody stays dark)
+                    if (fn.y < -0.52f) continue;
+
                     Vector3 cent = (a + b + c) / 3f;
-                    // Select upward-facing hood/roof/fender/trunk surfaces OR forward leading edge of front bumper
-                    // + snow-collecting lower rear valance!
-                    float upWeight = Mathf.InverseLerp(0.32f, 0.88f, fn.y);
-                    float noseWeight = (cent.z > 1.72f && fn.z > 0.22f) ? Mathf.InverseLerp(0.22f, 0.82f, fn.z) : 0f;
-                    float rearKickWeight = (cent.z < -2.18f && cent.y < 0.62f && fn.z < -0.25f) ? 0.72f : 0f;
-                    float exposure = Mathf.Max(upWeight, Mathf.Max(noseWeight, rearKickWeight));
-                    if (exposure < 0.14f) continue;
+                    // Seamless whole-body winter snow & road-spray exposure:
+                    // - Upward faces (hood, roof, trunk, upper fenders): strongest snow dusting (0.68..1.00)
+                    // - Lower doors, side skirts, wheel arches, front & rear bumpers (kicked-up slush/snow spray): strong cohesive dusting (0.58..0.88)
+                    // - Upper doors, pillars, side panels & mirrors: even wind-blown winter frost coating (0.48..0.68) so there is ZERO artificial patch boundary!
+                    float upWeight = Mathf.Lerp(0.48f, 1.00f, Mathf.InverseLerp(0.05f, 0.85f, fn.y));
+                    float roadSprayWeight = Mathf.InverseLerp(1.02f, 0.28f, cent.y) * 0.86f;
+                    float noseWeight = (cent.z > 1.65f && fn.z > 0.15f) ? Mathf.Lerp(0.60f, 0.94f, fn.z) : 0f;
+                    float rearKickWeight = (cent.z < -2.05f && fn.z < -0.15f) ? 0.82f : 0f;
+                    float exposure = Mathf.Clamp01(Mathf.Max(upWeight, Mathf.Max(roadSprayWeight, Mathf.Max(noseWeight, rearKickWeight))));
 
                     // Offset 1.6mm outward along surface normal -> zero z-fighting with BMW clearcoat paint!
                     Vector3 push = fn * 0.0016f;

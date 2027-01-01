@@ -43,6 +43,8 @@ namespace DriftGame.Vehicle
             [HideInInspector] public float appliedBrakeTorqueNm; // Live brake torque for rotor thermal glow simulation
             [HideInInspector] public Vector3 hitNormal;
             [HideInInspector] public float rutIceFactor;
+            [HideInInspector] public Vector3 oemHubLocalPos;
+            [HideInInspector] public bool hasOemHubPos;
         }
 
         [Header("Track Reference")]
@@ -218,6 +220,7 @@ namespace DriftGame.Vehicle
         private float coldStartWarmupTimer;
         private float gaugeSweepTimer = 0.88f; // Play iconic BMW M5 gauge needle sweep on first start!
         private float engineOffRemindCooldown;
+        private float staticRideCompression;
 
         private void Awake()
         {
@@ -237,6 +240,29 @@ namespace DriftGame.Vehicle
                 blackIceSystem = FindFirstObjectByType<BmwBlackIceSystem>();
 
             steeringSensitivity = PlayerPrefs.GetFloat("BMW_WinterDrift_SteerSens", 1.0f);
+
+            // Calibrate suspension mounts for 1G static sag so the BMW sits at 100% EXACT OEM model ride height
+            // and the wheels NEVER clip upward into the fenders on flat ground or under heavy braking!
+            staticRideCompression = Mathf.Clamp((vehicleMass * 9.81f * 0.25f) / Mathf.Max(1000f, suspensionSpring), 0.04f, suspensionTravel * 0.82f);
+            if (wheels != null)
+            {
+                for (int i = 0; i < wheels.Length; i++)
+                {
+                    var w = wheels[i];
+                    if (w == null) continue;
+                    if (w.steerPivot != null)
+                    {
+                        w.oemHubLocalPos = w.steerPivot.localPosition;
+                        w.hasOemHubPos = true;
+                    }
+                    if (w.suspensionMount != null)
+                    {
+                        // Pre-offset suspension ray origin down by static 1G sag so at OEM ride height compression == staticSag!
+                        w.suspensionMount.localPosition -= Vector3.up * staticRideCompression;
+                    }
+                    w.currentCompression = staticRideCompression;
+                }
+            }
 
             // Keep rear brake & reverse light ground spill compact and realistic right behind the bumper!
             if (brakeLights != null)
@@ -1445,10 +1471,15 @@ namespace DriftGame.Vehicle
                 if (w.steerPivot != null)
                 {
                     float steer = w.isFront ? EffectiveSteerAngleDeg : 0f;
-                    Vector3 hubRestPos = w.suspensionMount != null
-                        ? w.suspensionMount.localPosition - Vector3.up * suspensionRestLength
-                        : w.steerPivot.localPosition;
-                    w.steerPivot.localPosition = hubRestPos + Vector3.up * Mathf.Clamp(w.currentCompression, -suspensionTravel, suspensionTravel);
+                    Vector3 baseHubPos = w.hasOemHubPos
+                        ? w.oemHubLocalPos
+                        : (w.suspensionMount != null ? w.suspensionMount.localPosition - Vector3.up * (suspensionRestLength - staticRideCompression) : w.steerPivot.localPosition);
+
+                    // Visual wheel travel strictly relative to OEM 1G static ride height:
+                    // 0.000m at rest (exact OEM model arch gap!), max +2.0cm sporty upward tuck under hard braking (ZERO fender clipping!),
+                    // and up to -6.5cm clean downward droop over crests!
+                    float deltaTravelY = Mathf.Clamp(w.currentCompression - staticRideCompression, -0.065f, 0.020f);
+                    w.steerPivot.localPosition = baseHubPos + Vector3.up * deltaTravelY;
                     w.steerPivot.localRotation = Quaternion.Euler(0f, steer, 0f);
                 }
 

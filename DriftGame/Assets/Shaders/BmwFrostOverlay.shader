@@ -102,15 +102,15 @@ Shader "DriftGame/BmwFrostOverlay"
             {
                 if (_FrostAmount <= 0.008h) discard;
 
-                // Wind-streaked frost & fine powdery snow pattern locked to the BMW chassis coordinates!
-                float2 frostUV = float2(i.positionOS.x * 5.2, i.positionOS.z * 2.4);
+                // Tri-planar-like wind-streaked frost & powdery snow across roof, hood, doors, skirts, and bumpers!
+                float2 frostUV = float2((i.positionOS.x + i.positionOS.y * 0.85) * 4.4, i.positionOS.z * 2.1);
                 float streak = Fbm2(frostUV);
-                float grain  = Noise2(i.positionOS.xz * 26.0 + i.positionOS.y * 12.0);
-                float pattern = streak * 0.72 + grain * 0.28;
+                float grain  = Noise2(float2(i.positionOS.x * 24.0 + i.positionOS.y * 18.0, i.positionOS.z * 24.0));
+                float pattern = streak * 0.70 + grain * 0.30;
 
-                // Progressive threshold: starts delicately along leading edges & seams, then dusts hood/roof/bumper!
-                float coverage = smoothstep(1.06 - (float)_FrostAmount * (0.85 + 0.35 * (float)i.exposure), 1.12 - (float)_FrostAmount * 0.38, pattern + (float)i.exposure * 0.26);
-                half alpha = (half)saturate(coverage * (float)_FrostAmount * 0.64);
+                // Smooth cohesive buildup across the ENTIRE painted body (hood, roof, doors, fenders, skirts, bumpers)
+                float coverage = smoothstep(0.92 - (float)_FrostAmount * (0.78 + 0.28 * (float)i.exposure), 1.06 - (float)_FrostAmount * 0.32, pattern + (float)i.exposure * 0.30);
+                half alpha = (half)saturate(coverage * (float)_FrostAmount * 0.54);
                 if (alpha <= 0.008h) discard;
 
                 half3 N = normalize(i.normalWS);

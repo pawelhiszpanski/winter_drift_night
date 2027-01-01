@@ -41,11 +41,11 @@ namespace DriftGame.Vehicle
         private const int PipeBufMask = PipeBufSize - 1;
 
         // BMW S63 90-deg Cross-Plane V8 firing angles in 720-deg (0..1) 4-stroke cycle (1-5-4-8-6-3-7-2)
-        // Strong scavenging emphasis on consecutive 90-deg bank pairs yields deep authentic V8 "bulgot"!
+        // High dynamic contrast on consecutive 90-deg scavenging pairs produces authentic choppy V8 "bulgot"!
         private static readonly double[] BankLPhases = { 0.000, 0.250, 0.625, 0.875 };
-        private static readonly float[] BankLGains = { 1.38f, 0.72f, 0.88f, 1.30f };
+        private static readonly float[] BankLGains = { 1.72f, 0.48f, 0.58f, 1.62f };
         private static readonly double[] BankRPhases = { 0.125, 0.375, 0.500, 0.750 };
-        private static readonly float[] BankRGains = { 0.78f, 1.34f, 1.36f, 0.74f };
+        private static readonly float[] BankRGains = { 0.54f, 1.65f, 1.68f, 0.50f };
 
         private AudioSource audioSource;
         private double sampleRate = 48000.0;
@@ -379,17 +379,17 @@ namespace DriftGame.Vehicle
                 float targetLoad = Mathf.Clamp01(Mathf.Max(openValveBase + smoothThrottle * 0.56f + rpmNorm * 0.14f, coldStartLoadBoost));
                 smoothLoad += (targetLoad - smoothLoad) * (ignitionRoarEnv > 0.1f ? 0.014f : 0.0028f);
 
-                // Lift-off above 2300 RPM -> trigger Akrapovic/iPE overrun exhaust pops & burbles!
-                if (prevThrottleAudio > 0.32f && smoothThrottle < 0.12f && smoothRpm > 2300f)
-                    burbleTimer = 1.25f + Mathf.Abs(NextNoise()) * 0.35f;
+                // Lift-off ONLY above 3900 RPM -> occasional tasteful Akrapovic overrun pops (NOT constant loud bangs!)
+                if (prevThrottleAudio > 0.48f && smoothThrottle < 0.10f && smoothRpm > 3900f)
+                    burbleTimer = 0.68f + Mathf.Abs(NextNoise()) * 0.25f;
                 prevThrottleAudio = smoothThrottle;
 
                 if ((coeffUpdateCounter++ & 63) == 0)
-                    UpdateFilterCoefficients(smoothRpm, smoothLoad, Mathf.Max(acousticOpenness, 0.58f + coldStartBark * 0.25f));
+                    UpdateFilterCoefficients(smoothRpm, smoothLoad, Mathf.Max(acousticOpenness, 0.60f + coldStartBark * 0.22f));
 
-                // Rich permanent cross-plane V8 lumpy cam bulgot rhythm at idle & low RPM!
-                float coldBulgotAmp = 1.0f + coldStartBark * 0.30f;
-                float camLope = (1f - rpmNorm) * (1f - smoothThrottle * 0.72f) * 0.118f * coldBulgotAmp;
+                // Strong cross-plane V8 lumpy cam bulgot timing wobble at idle & low-mid RPM!
+                float coldBulgotAmp = 1.0f + coldStartBark * 0.25f;
+                float camLope = (1f - rpmNorm * 0.78f) * (1f - smoothThrottle * 0.55f) * 0.145f * coldBulgotAmp;
                 float rad0 = (float)(cyclePhase * 6.2831853);
                 float lopeWave = Mathf.Sin(rad0) * 0.55f + Mathf.Sin(rad0 * 2f + 0.7f) * 0.45f;
 
@@ -420,11 +420,11 @@ namespace DriftGame.Vehicle
                 turbLp1 += 0.032f * (wn - turbLp1);
                 turbLp2 += 0.032f * (turbLp1 - turbLp2);
 
-                // 1) All 8 Physical Cross-Plane Exhaust Valve Pressure Slugs
-                float atk = 0.024f - smoothLoad * 0.008f;
-                float decay = 24f - rpmNorm * 6f + smoothLoad * 5f;
+                // 1) All 8 Physical Cross-Plane Exhaust Valve Pressure Slugs (tighter decay carves deep breathing troughs = REAL BULGOT!)
+                float atk = 0.020f - smoothLoad * 0.006f;
+                float decay = 33f - rpmNorm * 9f + smoothLoad * 4f;
                 float slugL = 0f, slugR = 0f;
-                double jit = turbLp2 * 0.006;
+                double jit = turbLp2 * 0.008;
 
                 for (int c = 0; c < 4; c++)
                 {
@@ -435,26 +435,29 @@ namespace DriftGame.Vehicle
                 slugL *= revCutMask;
                 slugR *= revCutMask;
 
-                // 2) Cross-Plane V8 Half-Order & Fundamental Sub-Rumble (deep permanent Akrapovic V8 bulgot body!)
+                // 2) Cross-Plane V8 Pulsed Sub-Rumble (modulated by actual exhaust slug bursts so it BUBBLES instead of droning!)
                 float rad = (float)(cyclePhase * 6.2831853);
-                float idleW = 1f - rpmNorm * 0.45f;
-                float subL = Mathf.Sin(rad * 2f) * (0.30f * idleW)
-                           + Mathf.Sin(rad * 4f + 0.3f) * (0.42f + 0.16f * smoothLoad)
-                           + Mathf.Sin(rad * 5f + 0.8f) * (0.26f * idleW)
-                           + Mathf.Sin(rad * 6f + 1.1f) * (0.28f + 0.14f * smoothLoad)
-                           + Mathf.Sin(rad * 8f) * (0.34f + 0.22f * smoothLoad);
-                float subR = Mathf.Sin(rad * 2f + 0.9f) * (0.30f * idleW)
-                           + Mathf.Sin(rad * 4f + 1.1f) * (0.42f + 0.16f * smoothLoad)
-                           + Mathf.Sin(rad * 5f + 1.7f) * (0.26f * idleW)
-                           + Mathf.Sin(rad * 6f + 1.9f) * (0.28f + 0.14f * smoothLoad)
-                           + Mathf.Sin(rad * 8f + 0.78f) * (0.34f + 0.22f * smoothLoad);
+                float idleW = 1f - rpmNorm * 0.52f;
+                float pulseEnvL = 0.38f + 0.62f * Mathf.Clamp01(Mathf.Abs(slugL) * 0.85f);
+                float pulseEnvR = 0.38f + 0.62f * Mathf.Clamp01(Mathf.Abs(slugR) * 0.85f);
 
-                // Combustion-modulated deep exhaust breath
-                float pulseMag = Mathf.Clamp(Mathf.Abs(slugL) + Mathf.Abs(slugR), 0f, 2f);
-                float deepGas = turbLp2 * (0.48f + 0.65f * pulseMag) * (0.72f + smoothLoad * 0.90f);
+                float subL = (Mathf.Sin(rad * 2f) * (0.36f * idleW)
+                            + Mathf.Sin(rad * 3f + 0.5f) * (0.28f * idleW)
+                            + Mathf.Sin(rad * 4f + 0.3f) * (0.44f + 0.16f * smoothLoad)
+                            + Mathf.Sin(rad * 6f + 1.1f) * (0.22f + 0.14f * smoothLoad)
+                            + Mathf.Sin(rad * 8f) * (0.24f + 0.22f * smoothLoad)) * pulseEnvL;
+                float subR = (Mathf.Sin(rad * 2f + 1.05f) * (0.36f * idleW)
+                            + Mathf.Sin(rad * 3f + 1.6f) * (0.28f * idleW)
+                            + Mathf.Sin(rad * 4f + 1.1f) * (0.44f + 0.16f * smoothLoad)
+                            + Mathf.Sin(rad * 6f + 1.9f) * (0.22f + 0.14f * smoothLoad)
+                            + Mathf.Sin(rad * 8f + 0.78f) * (0.24f + 0.22f * smoothLoad)) * pulseEnvR;
 
-                float rawBankL = slugL * 0.86f + subL * 0.48f * revCutMask + deepGas;
-                float rawBankR = slugR * 0.86f + subR * 0.48f * revCutMask + deepGas * 0.94f;
+                // Combustion-modulated deep exhaust breath (stronger pulsing chest-rumble per cylinder firing!)
+                float pulseMag = Mathf.Clamp(Mathf.Abs(slugL) + Mathf.Abs(slugR), 0f, 2.2f);
+                float deepGas = turbLp2 * (0.30f + 0.95f * pulseMag) * (0.82f + smoothLoad * 0.88f);
+
+                float rawBankL = slugL * 0.94f + subL * 0.44f * revCutMask + deepGas;
+                float rawBankR = slugR * 0.94f + subR * 0.44f * revCutMask + deepGas * 0.94f;
 
                 // 3) Damped Dual Tailpipe + X-Pipe Waveguide (real metal exhaust pipe boom, zero metallic whistle!)
                 float fbL = pipeL[(pipeWriteIdx - tapL1) & PipeBufMask] * 0.26f
@@ -474,14 +477,14 @@ namespace DriftGame.Vehicle
                 pipeR[pipeWriteIdx] = TanhFast(exR * 0.72f);
                 pipeWriteIdx = (pipeWriteIdx + 1) & PipeBufMask;
 
-                // 4) Realistic Akrapovic Overrun Exhaust Pops & Burbles (crisp transient crack + deep thump tail!)
+                // 4) Tasteful, less frequent Akrapovic Overrun Exhaust Pops & Burbles (reduced rate & volume!)
                 float popOut = 0f;
                 if (burbleTimer > 0f)
                 {
                     burbleTimer -= invSrF;
-                    if (popEnv < 0.04f && NextNoise() > 0.9956f)
+                    if (popEnv < 0.03f && NextNoise() > 0.9979f)
                     {
-                        float strength = 0.55f + Mathf.Abs(NextNoise()) * 0.65f;
+                        float strength = 0.42f + Mathf.Abs(NextNoise()) * 0.42f;
                         popEnv = strength;
                         popSnapEnv = strength;
                         popBoomPhase = 0f;
@@ -489,10 +492,10 @@ namespace DriftGame.Vehicle
                 }
                 if (popEnv > 0.002f)
                 {
-                    popBoomPhase += (78f + popEnv * 40f) * (6.2831853f * invSrF);
+                    popBoomPhase += (74f + popEnv * 36f) * (6.2831853f * invSrF);
                     float boom = Mathf.Sin(popBoomPhase) * popEnv;
-                    float snap = popBpState.Process(NextNoise(), cPopBp) * popSnapEnv * 2.5f;
-                    popOut = (boom * 0.58f + snap * 0.82f) * Mathf.Lerp(0.52f, 0.82f, acousticOpenness);
+                    float snap = popBpState.Process(NextNoise(), cPopBp) * popSnapEnv * 1.75f;
+                    popOut = (boom * 0.34f + snap * 0.48f) * Mathf.Lerp(0.45f, 0.72f, acousticOpenness);
                     popEnv *= 0.9942f;
                     popSnapEnv *= 0.985f;
                 }
@@ -506,22 +509,30 @@ namespace DriftGame.Vehicle
                     shiftBrapEnv *= 0.9985f;
                 }
 
-                // 6) Asymmetric Exhaust Tube Saturation + Fixed Muffler Cabinet EQ + 24 dB/oct Low-Pass
-                // 100% organic V8 combustion catch-fire surge (ZERO synthetic sine sweep!)
+                // 6) Controlled Warm Exhaust Tube Saturation (PRESERVES uneven cross-plane V8 pulse dynamics — NEVER squashes flat!)
                 float coldStartSlugBoost = 0f;
                 if (ignitionRoarEnv > 0.002f)
                 {
-                    coldStartSlugBoost = ((slugL + slugR) * 0.48f + turbLp2 * 0.85f) * ignitionRoarEnv;
+                    coldStartSlugBoost = ((slugL + slugR) * 0.46f + turbLp2 * 0.80f) * ignitionRoarEnv;
                     ignitionRoarEnv *= 0.99993f;
                 }
 
-                float drive = 1.82f + smoothLoad * 1.55f + ignitionRoarEnv * 0.65f;
-                float bias = 0.24f * (0.5f + smoothLoad * 0.5f);
-                float inL = TanhFast((exL * 0.76f + exR * 0.24f + popOut + brapOut + coldStartSlugBoost) * drive + bias) - TanhFast(bias);
-                float inR = TanhFast((exR * 0.76f + exL * 0.24f + popOut + brapOut + coldStartSlugBoost * 0.94f) * drive + bias) - TanhFast(bias);
+                // Keep moderate drive (1.18..1.88) + clear L/R bank separation (88/12) so uneven V8 pulses stay huge and distinct!
+                float drive = 1.18f + smoothLoad * 0.72f + ignitionRoarEnv * 0.45f;
+                float bias = 0.16f * (0.45f + smoothLoad * 0.55f);
+                float inL = TanhFast((exL * 0.88f + exR * 0.12f + popOut + brapOut + coldStartSlugBoost) * drive + bias) - TanhFast(bias);
+                float inR = TanhFast((exR * 0.88f + exL * 0.12f + popOut + brapOut + coldStartSlugBoost * 0.94f) * drive + bias) - TanhFast(bias);
 
-                float fL = lp2L.Process(lp1L.Process(eqBarkL.Process(eqBulgotL.Process(eqSubL.Process(inL, cSub), cBulgot), cBark), cLp1), cLp2);
-                float fR = lp2R.Process(lp1R.Process(eqBarkR.Process(eqBulgotR.Process(eqSubR.Process(inR, cSub), cBulgot), cBark), cLp1), cLp2);
+                // Authentic post-saturation Cross-Plane V8 Scavenging Bulgot Envelope ("blub-blub-BLUB-blub" breathing chop!)
+                // Applied AFTER saturation so the clipper NEVER flattens the iconic V8 bubbling rhythm!
+                float chopDepth = Mathf.Lerp(0.46f, 0.14f, rpmNorm) * Mathf.Lerp(1.0f, 0.65f, smoothThrottle);
+                float chopWaveL = 0.56f * Mathf.Sin(rad * 2f) + 0.28f * Mathf.Sin(rad * 3f + 0.85f) + 0.16f * Mathf.Sin(rad + 1.3f);
+                float chopWaveR = 0.56f * Mathf.Sin(rad * 2f + 1.15f) + 0.28f * Mathf.Sin(rad * 3f + 2.0f) + 0.16f * Mathf.Sin(rad + 2.4f);
+                float bulgotEnvL = (1.0f - chopDepth * 0.55f) + chopDepth * chopWaveL;
+                float bulgotEnvR = (1.0f - chopDepth * 0.55f) + chopDepth * chopWaveR;
+
+                float fL = lp2L.Process(lp1L.Process(eqBarkL.Process(eqBulgotL.Process(eqSubL.Process(inL, cSub), cBulgot), cBark), cLp1), cLp2) * bulgotEnvL;
+                float fR = lp2R.Process(lp1R.Process(eqBarkR.Process(eqBulgotR.Process(eqSubR.Process(inR, cSub), cBulgot), cBark), cLp1), cLp2) * bulgotEnvR;
 
                 // 20 Hz DC blocker
                 float cleanL = fL - dcInL + 0.997f * dcOutL; dcInL = fL; dcOutL = cleanL;
@@ -682,14 +693,14 @@ namespace DriftGame.Vehicle
             float rpmNorm = Mathf.Clamp01((rpm - 750f) / 6450f);
             float sr = (float)sampleRate;
 
-            // Fixed physical BMW M5 F10 Akrapovic muffler resonances (deep permanent chest-thumping V8 bulgot!)
-            cSub = MakePeakBiquad(72f + rpmNorm * 22f, 0.88f, 11.8f + (1f - rpmNorm) * 2.5f, sr);
-            cBulgot = MakePeakBiquad(154f + rpmNorm * 68f, 1.20f, 8.8f + load * 2.6f, sr);
-            cBark = MakePeakBiquad(330f + rpmNorm * 185f, 1.38f, 2.2f + load * 5.2f, sr);
+            // Deep, dark, resonant German V8 Akrapovic muffler cabinet (64 Hz chest sub + 132 Hz throaty V8 bulgot + 285 Hz baritone growl!)
+            cSub = MakePeakBiquad(64f + rpmNorm * 22f, 0.85f, 12.5f + (1f - rpmNorm) * 2.5f, sr);
+            cBulgot = MakePeakBiquad(132f + rpmNorm * 66f, 1.15f, 10.2f + load * 2.4f, sr);
+            cBark = MakePeakBiquad(285f + rpmNorm * 180f, 1.35f, 2.0f + load * 5.2f, sr);
 
-            // Steep 24 dB/oct low-pass smoothly opens as side windows roll down or camera switches outside!
-            float baseCut = Mathf.Lerp(540f, 680f, openness);
-            float lpCut = baseCut + load * Mathf.Lerp(380f, 460f, openness) + rpmNorm * Mathf.Lerp(240f, 320f, openness);
+            // Warm dark low-pass keeps ALL energy in the rich guttural V8 bulgot register (zero thin buzz!)
+            float baseCut = Mathf.Lerp(470f, 600f, openness);
+            float lpCut = baseCut + load * Mathf.Lerp(320f, 410f, openness) + rpmNorm * Mathf.Lerp(260f, 340f, openness);
             cLp1 = MakeLowPassBiquad(lpCut, 0.72f, sr);
             cLp2 = MakeLowPassBiquad(lpCut * 1.12f, 0.65f, sr);
         }

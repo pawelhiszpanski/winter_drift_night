@@ -169,18 +169,18 @@ namespace DriftGame.Vehicle
             bool reversingAuto = car.CurrentGear == -1 && !car.manualTransmission;
             float thr = reversingAuto ? car.BrakeInput : car.ThrottleInput;
 
-            // Trigger crisp Akrapovic exhaust flame pops on high-RPM lift-off or M-DCT upshift cut
-            if (prevThrottle > 0.36f && thr < 0.12f && car.CurrentRpm > 3400f)
+            // Trigger subtle, realistic Akrapovic exhaust pops ONLY on hard high-RPM lift-off or high-RPM M-DCT upshifts
+            if (prevThrottle > 0.52f && thr < 0.10f && car.CurrentRpm > 4400f)
             {
-                popWindowTimer = 0.90f;
-                popCooldown = 0.04f;
+                popWindowTimer = 0.52f;
+                popCooldown = 0.08f;
             }
             prevThrottle = thr;
 
             bool shiftCut = car.IsShiftCutting;
-            if (shiftCut && !prevShiftCut && car.CurrentRpm > 4500f)
+            if (shiftCut && !prevShiftCut && car.CurrentRpm > 5400f)
             {
-                TriggerFlamePop(0.068f, 0xF); // Quick crisp all-4-tip M-DCT upshift brap flash
+                TriggerFlamePop(0.052f, 0xF);
             }
             prevShiftCut = shiftCut;
 
@@ -188,12 +188,11 @@ namespace DriftGame.Vehicle
             {
                 popWindowTimer -= dt;
                 popCooldown -= dt;
-                if (popCooldown <= 0f && flameTimer <= 0f && car.CurrentRpm > 2600f)
+                if (popCooldown <= 0f && flameTimer <= 0f && car.CurrentRpm > 3500f)
                 {
-                    int mask = (Random.value > 0.5f) ? 0x3 : 0xC; // Alternate left/right dual pipes
-                    if (Random.value > 0.74f) mask = 0xF;
-                    TriggerFlamePop(Random.Range(0.040f, 0.072f), mask);
-                    popCooldown = Random.Range(0.15f, 0.32f);
+                    int mask = (Random.value > 0.5f) ? 0x3 : 0xC;
+                    TriggerFlamePop(Random.Range(0.032f, 0.055f), mask);
+                    popCooldown = Random.Range(0.28f, 0.52f);
                 }
             }
 
@@ -211,7 +210,7 @@ namespace DriftGame.Vehicle
                     bool on = ((activeFlameMask & (1 << i)) != 0) && activeNow;
                     if (flameRenderers[i] != null) flameRenderers[i].enabled = on;
                     if (on && flameCones[i] != null)
-                        flameCones[i].localScale = new Vector3(0.030f * (0.65f + 0.35f * flicker), 0.030f * (0.65f + 0.35f * flicker), 0.085f + 0.095f * flicker);
+                        flameCones[i].localScale = new Vector3(0.024f * (0.65f + 0.35f * flicker), 0.024f * (0.65f + 0.35f * flicker), 0.065f + 0.068f * flicker);
                 }
 
                 bool leftFiring = activeNow && ((activeFlameMask & 0x3) != 0);
@@ -220,12 +219,12 @@ namespace DriftGame.Vehicle
                 if (leftBackfireLight != null)
                 {
                     leftBackfireLight.enabled = leftFiring;
-                    leftBackfireLight.intensity = leftFiring ? 0.78f * flicker : 0f;
+                    leftBackfireLight.intensity = leftFiring ? 0.44f * flicker : 0f;
                 }
                 if (rightBackfireLight != null)
                 {
                     rightBackfireLight.enabled = rightFiring;
-                    rightBackfireLight.intensity = rightFiring ? 0.78f * flicker : 0f;
+                    rightBackfireLight.intensity = rightFiring ? 0.44f * flicker : 0f;
                 }
             }
             else if ((leftBackfireLight != null && leftBackfireLight.enabled) || (rightBackfireLight != null && rightBackfireLight.enabled))
