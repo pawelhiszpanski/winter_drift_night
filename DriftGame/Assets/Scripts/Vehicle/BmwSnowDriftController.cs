@@ -39,6 +39,8 @@ namespace DriftGame.Vehicle
             [HideInInspector] public float normalLoad;       // Current dynamic vertical load (N)
             [HideInInspector] public float slipRatioLong;    // Longitudinal slip ratio kappa
             [HideInInspector] public float slipAngleRad;     // Lateral slip angle alpha (rad)
+            [HideInInspector] public float relaxedSlipAngleRad; // Transient Pacejka relaxation-length slip angle (rad)
+            [HideInInspector] public float appliedBrakeTorqueNm; // Live brake torque for rotor thermal glow simulation
             [HideInInspector] public Vector3 hitNormal;
             [HideInInspector] public float rutIceFactor;
         }
@@ -55,6 +57,14 @@ namespace DriftGame.Vehicle
         public float suspensionTravel = 0.19f;
         public float suspensionSpring = 34500f;
         public float suspensionDamper = 4000f;
+        [Tooltip("Asymmetric compression (bump) damping — softer squat/dive into corners (Atthree/RVP inspired).")]
+        public float suspensionBumpDamper = 3200f;
+        [Tooltip("Asymmetric extension (rebound) damping (~1.75x stiffer) — planted weight transfer on drift transitions!")]
+        public float suspensionReboundDamper = 5600f;
+        [Tooltip("Progressive hydraulic/rubber bump-stop stiffness in the top 22% of suspension compression.")]
+        public float bumpStopStiffness = 58000f;
+        [Tooltip("Tire carcass lateral relaxation length (meters) for silky, non-twitchy slip build-up (TLab inspired).")]
+        public float tireRelaxationLength = 0.36f;
         public float frontAntiRoll = 9200f;
         public float rearAntiRoll = 6800f;
         public LayerMask groundMask = ~0;
@@ -509,7 +519,17 @@ namespace DriftGame.Vehicle
                     Vector3 mountVel = rb.GetPointVelocity(rayOrigin);
                     float compressionVel = -Vector3.Dot(mountVel, hit.normal);
 
-                    float normalForce = Mathf.Clamp(compression * suspensionSpring + compressionVel * suspensionDamper, 0f, maxPerWheelSuspensionForce);
+                    // Authentic BMW M5 EDC asymmetric valving: softer Bump (squat/dive) vs 1.75x firmer Rebound (planted transitions!)
+                    float damperRate = compressionVel >= 0f ? suspensionBumpDamper : suspensionReboundDamper;
+                    float bumpStopForce = 0f;
+                    float bumpThreshold = suspensionTravel * 0.78f;
+                    if (compression > bumpThreshold)
+                    {
+                        float over = Mathf.Clamp01((compression - bumpThreshold) / Mathf.Max(0.01f, suspensionTravel - bumpThreshold));
+                        bumpStopForce = over * over * over * bumpStopStiffness * (suspensionTravel - bumpThreshold);
+                    }
+
+                    float normalForce = Mathf.Clamp(compression * suspensionSpring + compressionVel * damperRate + bumpStopForce, 0f, maxPerWheelSuspensionForce);
                     w.normalLoad = normalForce;
 
                     if (hasTrack)
@@ -648,6 +668,8 @@ namespace DriftGame.Vehicle
                     w.angularVel *= (1f - 2.5f * dt);
                     w.slipRatioLong = 0f;
                     w.slipAngleRad = 0f;
+                    w.relaxedSlipAngleRad = 0f;
+                    w.appliedBrakeTorqueNm = 0f;
                     continue;
                 }
 
@@ -712,10 +734,22 @@ namespace DriftGame.Vehicle
                     if (Mathf.Sign(w.angularVel) == Mathf.Sign(vLong) && Mathf.Abs(w.angularVel) < Mathf.Abs(targetAbsOmega))
                         brakeTorque *= 0.25f;
                 }
+                w.appliedBrakeTorqueNm = brakeTorque + (lockRearHandbrake ? handbrakeLockTorqueNm * 0.35f : 0f);
 
-                // Lateral slip angle (rad)
+                // Transient lateral slip angle with physical Tire Relaxation Length (~0.36 m carcass compliance):
+                // eliminates harsh single-frame steering snaps while keeping rapid turn-in silky & predictable!
                 float absLongRef = Mathf.Max(1.6f, Mathf.Abs(vLong));
-                float alpha = Mathf.Atan2(vLat, absLongRef);
+                float rawAlpha = Mathf.Atan2(vLat, absLongRef);
+                if (parkedAutoHold)
+                {
+                    w.relaxedSlipAngleRad = 0f;
+                }
+                else
+                {
+                    float relaxRate = (Mathf.Abs(vLong) + 3.5f) / Mathf.Max(0.08f, tireRelaxationLength);
+                    w.relaxedSlipAngleRad = Mathf.Lerp(w.relaxedSlipAngleRad, rawAlpha, 1f - Mathf.Exp(-relaxRate * dt));
+                }
+                float alpha = w.relaxedSlipAngleRad;
                 w.slipAngleRad = alpha;
 
                 float peakAlphaTan = w.isFront ? 0.168f : 0.148f; // ~9.5 deg front, ~8.4 deg rear on snow
@@ -1158,6 +1192,20 @@ namespace DriftGame.Vehicle
             }
         }
 
+        public void AwardClippingZoneBonus(float bonusPoints)
+        {
+            if (IsFailedOffTrack || bonusPoints <= 0f) return;
+            DriftScore += bonusPoints;
+            CurrentComboPoints += bonusPoints;
+            comboGraceTimer = Mathf.Max(comboGraceTimer, 2.4f);
+            DriftComboMultiplier = Mathf.Clamp(DriftComboMultiplier + 0.35f, 1.0f, 5.0f);
+            if (DriftScore > BestDriftScore)
+            {
+                BestDriftScore = DriftScore;
+                PlayerPrefs.SetFloat("BMW_WinterDrift_BestScore", BestDriftScore);
+            }
+        }
+
         public void TriggerOffTrackFailure(string reason)
         {
             if (IsFailedOffTrack) return;
@@ -1216,6 +1264,8 @@ namespace DriftGame.Vehicle
                         wheels[i].angularVel = 0f;
                         wheels[i].slipRatioLong = 0f;
                         wheels[i].slipAngleRad = 0f;
+                        wheels[i].relaxedSlipAngleRad = 0f;
+                        wheels[i].appliedBrakeTorqueNm = 0f;
                     }
                 }
             }

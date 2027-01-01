@@ -48,6 +48,7 @@ namespace DriftGame.UI
         private BmwCockpitController cockpit;
         private BmwTurnSignals turnSignals;
         private BmwMViewHudAndCluster mViewHud;
+        private DriftGame.Environment.WinterAtmosphereAndClipZones clipZones;
         private GUIStyle failureBoxStyle;
         private GUIStyle failureTitleStyle;
         private GUIStyle failureSubStyle;
@@ -68,6 +69,7 @@ namespace DriftGame.UI
                 cockpit = car.GetComponent<BmwCockpitController>();
                 turnSignals = car.GetComponent<BmwTurnSignals>();
                 mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
+                clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
         }
 
@@ -171,7 +173,7 @@ namespace DriftGame.UI
                 GUI.color = new Color(1f, 1f, 1f, alpha);
                 GUI.Label(
                     new Rect(0f, 14f, Screen.width, 28f),
-                    "W/S/A/D — Drift | V/B — Wycieraczki | T/G — Szyby | L — Światła | H/,/. — Awaryjne/Kierunki | U — HUD | TAB — Wynik | I — Wnętrze | C — Kamera | F1 — Efekty",
+                    "W/S/A/D — Drift | V/B — Wycieraczki | T/G — Szyby | L — Światła | H/,/. — Kierunki | U — HUD | K — Drift-Look | J — Clipping Zones | TAB — Wynik | C — Kamera",
                     hintStyle);
                 GUI.color = prev;
             }
@@ -183,6 +185,7 @@ namespace DriftGame.UI
                 if (cockpit == null) cockpit = car.GetComponent<BmwCockpitController>();
                 if (turnSignals == null) turnSignals = car.GetComponent<BmwTurnSignals>();
                 if (mViewHud == null) mViewHud = car.GetComponent<BmwMViewHudAndCluster>();
+                if (clipZones == null) clipZones = car.GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
             }
 
             // Brief minimalist toast for any cockpit toggle
@@ -199,9 +202,14 @@ namespace DriftGame.UI
             if (car != null) ConsiderToast(car.ModeNotificationText, car.ModeNotificationTimer);
             if (wipers != null) ConsiderToast(wipers.WiperToastText, wipers.WiperToastTimer);
             if (powerWindows != null) ConsiderToast(powerWindows.WindowToastText, powerWindows.WindowToastTimer);
-            if (cockpit != null) ConsiderToast(cockpit.HeadlightToastText, cockpit.HeadlightToastTimer);
+            if (cockpit != null)
+            {
+                ConsiderToast(cockpit.HeadlightToastText, cockpit.HeadlightToastTimer);
+                ConsiderToast(cockpit.DriftLookToastText, cockpit.DriftLookToastTimer);
+            }
             if (turnSignals != null) ConsiderToast(turnSignals.SignalToastText, turnSignals.SignalToastTimer);
             if (mViewHud != null) ConsiderToast(mViewHud.HudToastText, mViewHud.HudToastTimer);
+            if (clipZones != null) ConsiderToast(clipZones.ClipToastText, clipZones.ClipToastTimer);
 
             if (!string.IsNullOrEmpty(toastText) && toastTimer > 0f && (car == null || !car.IsFailedOffTrack))
             {

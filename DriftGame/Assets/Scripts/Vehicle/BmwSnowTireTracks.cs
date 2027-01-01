@@ -26,7 +26,7 @@ namespace DriftGame.Vehicle
         [Tooltip("Base height of the sunken trough floor above road mesh to avoid z-fighting.")]
         public float troughFloorLift = 0.008f;
         [Tooltip("Physical 3D height of the raised snow berm lips plowed beside the tire (meters).")]
-        public float bermRidgeHeight = 0.038f;
+        public float bermRidgeHeight = 0.022f;
 
         private const int WheelCount = 4;
         private const int Cols = 5; // 5-column sculpted 3D profile: outerL, bermL, troughCenter, bermR, outerR
@@ -281,8 +281,9 @@ namespace DriftGame.Vehicle
             float driftPushRight = Mathf.Clamp(slipAngleDeg / 26f, -1f, 1f);
 
             float baseWidth = w.isFront ? frontTrackWidth : rearTrackWidth;
-            // Sideways drifts & snowbank dives carve noticeably wider plowed snow trenches!
-            float halfW = baseWidth * 0.5f * (1f + slipAngleNorm * 0.42f + bank * 0.26f);
+            // Organic world-space snow-depth meander breaks repetitive ruler width while drifts carve wider trenches!
+            float organicWidthJitter = Mathf.Lerp(0.86f, 1.14f, Mathf.PerlinNoise(contact.x * 0.34f + wheelIdx * 3.7f, contact.z * 0.34f));
+            float halfW = baseWidth * 0.5f * organicWidthJitter * (1f + slipAngleNorm * 0.42f + bank * 0.26f);
 
             if (!st.hasAnchor)
             {

@@ -2,13 +2,13 @@ Shader "DriftGame/SnowTireTrack"
 {
     Properties
     {
-        _TroughColor("Compacted Snow Trough Albedo", Color) = (0.64, 0.71, 0.82, 1.0)
-        _IceTintColor("Packed Ice / Shadow Cavity Tint", Color) = (0.36, 0.48, 0.68, 1.0)
+        _TroughColor("Compacted Snow Trough Albedo", Color) = (0.76, 0.81, 0.89, 1.0)
+        _IceTintColor("Packed Ice / Shadow Cavity Tint", Color) = (0.54, 0.64, 0.78, 1.0)
         _ShoulderColor("Displaced Powdery Snow Berm Albedo", Color) = (0.93, 0.96, 1.00, 1.0)
-        _GrooveDepth("3D Sculpted Relief Depth", Range(0.2, 2.8)) = 1.65
-        _ParallaxDepth("Parallax Trench Depth", Range(0.0, 0.09)) = 0.042
-        _SparkleStrength("Packed Snow Ice Sparkle", Range(0.0, 2.0)) = 0.65
-        _TrackOpacity("Track Visibility", Range(0.1, 1.0)) = 0.94
+        _GrooveDepth("3D Sculpted Relief Depth", Range(0.2, 2.8)) = 1.18
+        _ParallaxDepth("Parallax Trench Depth", Range(0.0, 0.09)) = 0.032
+        _SparkleStrength("Packed Snow Ice Sparkle", Range(0.0, 2.0)) = 0.48
+        _TrackOpacity("Track Visibility", Range(0.1, 1.0)) = 0.66
     }
 
     SubShader
@@ -217,22 +217,21 @@ Shader "DriftGame/SnowTireTrack"
                 float grain = Fbm2(i.positionWS.xz * 19.0);
                 float crumb = ValueNoise2D(i.positionWS.xz * 44.0);
 
-                // Realistic winter compacted snow vs displaced powdery snow berm colors (NOT flat black asphalt!)
-                // Deep packed tread bottom takes on authentic arctic-blue packed-snow shadow tint!
-                half cavityFactor = saturate(troughMask * (1.0h - treadRelief * 0.55h) + innerWallMask * 0.45h);
-                half3 compressedSnow = lerp(_TroughColor.rgb, _IceTintColor.rgb, cavityFactor * (0.48h + trackDepth * 0.24h + slipSmear * 0.16h));
-                compressedSnow *= (0.86h + treadRelief * 0.22h + (half)grain * 0.10h);
+                // Realistic winter compacted snow vs displaced powdery snow berm colors (subtle, natural, never harsh black!)
+                half cavityFactor = saturate(troughMask * (1.0h - treadRelief * 0.55h) + innerWallMask * 0.38h);
+                half3 compressedSnow = lerp(_TroughColor.rgb, _IceTintColor.rgb, cavityFactor * (0.34h + trackDepth * 0.22h + slipSmear * 0.18h));
+                compressedSnow *= (0.91h + treadRelief * 0.14h + (half)grain * 0.08h);
 
-                // Displaced powdery snow berms match the bright crisp road snow with granular clump variation
-                half3 bermSnow = _ShoulderColor.rgb * (0.88h + (half)grain * 0.14h + (half)crumb * 0.06h);
+                // Displaced powdery snow berms blend seamlessly with the road snow
+                half3 bermSnow = _ShoulderColor.rgb * (0.90h + (half)grain * 0.12h + (half)crumb * 0.05h);
 
-                half bermMix = saturate(bermMask * 1.25h);
+                half bermMix = saturate(bermMask * 1.15h);
                 half3 albedo = lerp(compressedSnow, bermSnow, bermMix);
 
-                // Cavity Ambient Occlusion darkens ONLY the sunken trench bottom & tread valleys — raised snow berms stay bright!
-                half trenchAO = lerp(1.0h - 0.34h * (0.65h + trackDepth * 0.35h) * (1.0h - treadRelief * 0.45h), 1.04h, bermMix);
+                // Gentle Cavity AO so tracks read with subtle natural winter depth instead of dark painted ribbons!
+                half trenchAO = lerp(1.0h - 0.19h * (0.50h + trackDepth * 0.45h) * (1.0h - treadRelief * 0.45h), 1.02h, bermMix);
                 // Glossier compacted ice sheen inside tire rut vs matte fluffy displaced snow berms
-                half smoothness = lerp(0.38h + slipSmear * 0.18h, 0.12h, bermMix);
+                half smoothness = lerp(0.32h + slipSmear * 0.18h, 0.10h, bermMix);
 
                 // World-space snow-crystal micro-sparkle (glitters softly in headlights & streetlamps!)
                 float2 spCell = floor(i.positionWS.xz * 58.0);
@@ -280,11 +279,20 @@ Shader "DriftGame/SnowTireTrack"
 
                 lit = MixFog(lit, i.fogFactor);
 
+                // Low- and mid-frequency world-space snow cover variation breaks ALL visual monotony!
+                // Wind-swept icy patches leave faint broken marks, deeper powder patches leave fuller carved tracks.
+                float macroSnowPatch = Fbm2(i.positionWS.xz * 0.14 + float2(3.7, 11.2));
+                float midWindBreak   = Fbm2(i.positionWS.xz * 0.62 + float2(19.4, 5.1));
+                half patchyVariation = (half)lerp(0.28, 1.04, smoothstep(0.18, 0.84, macroSnowPatch * 0.62 + midWindBreak * 0.38));
+
+                // Subtle rolling marks vs deeper, clearer tracks when actually drifting or plowing into snowbanks!
+                half driveEmphasis = lerp(0.46h, 1.05h, saturate(slipSmear * 0.80h + bankFactor * 0.65h));
+
                 // Organic ragged snowy edge dissolve — zero sharp straight-tape boundary!
-                float edgeDissolve = Fbm2(float2(s0 * 4.5, i.uv.y * 3.8));
-                half outerFade = 1.0h - (half)smoothstep(0.76, 1.0, absS0 + (edgeDissolve - 0.5) * 0.16);
-                half coverage = saturate(troughMask * (0.86h + trackDepth * 0.14h) + innerWallMask * 0.88h + bermMask * (0.68h + bankFactor * 0.24h));
-                half finalAlpha = saturate(coverage * outerFade * fadeA * _TrackOpacity);
+                float edgeDissolve = Fbm2(float2(s0 * 4.5, i.uv.y * 3.8 + macroSnowPatch * 2.5));
+                half outerFade = 1.0h - (half)smoothstep(0.70, 0.98, absS0 + (edgeDissolve - 0.5) * 0.22);
+                half coverage = saturate(troughMask * (0.76h + trackDepth * 0.18h) + innerWallMask * 0.72h + bermMask * (0.48h + bankFactor * 0.26h));
+                half finalAlpha = saturate(coverage * outerFade * fadeA * _TrackOpacity * patchyVariation * driveEmphasis);
                 return half4(lit, finalAlpha);
             }
             ENDHLSL

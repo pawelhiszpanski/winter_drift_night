@@ -47,6 +47,9 @@ namespace DriftGame.Vehicle
         public Light[] headlights;
         public GameObject[] volumetricHeadlightCones;
 
+        [Header("Cockpit Drift Look-to-Apex (NeckFX) [K]")]
+        public bool driftLookEnabled = true;
+
         private Quaternion steeringBaseLocalRot;
         private Quaternion speedNeedleBaseLocalRot;
         private Quaternion tachNeedleBaseLocalRot;
@@ -87,6 +90,8 @@ namespace DriftGame.Vehicle
         public bool IsHighBeamActive => headlightMode == 1;
         public string HeadlightToastText { get; private set; } = string.Empty;
         public float HeadlightToastTimer { get; private set; }
+        public string DriftLookToastText { get; private set; } = string.Empty;
+        public float DriftLookToastTimer { get; private set; }
 
         private Rigidbody carRb;
         private BmwWindshieldSnowAndWipers windshieldWipers;
@@ -97,6 +102,8 @@ namespace DriftGame.Vehicle
         private BmwTurnSignals turnSignals;
         private BmwMViewHudAndCluster mViewHud;
         private BmwExhaustEffects exhaustEffects;
+        private BmwBrakeGlowAndSnowFX brakeGlowAndSnowFx;
+        private DriftGame.Environment.WinterAtmosphereAndClipZones atmosphereAndClipZones;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -178,7 +185,7 @@ namespace DriftGame.Vehicle
             }
             mViewHud.InitializeHudAndCluster();
 
-            // Auto-attach cold -6°C quad exhaust steam plumes & Akrapovic overrun flame flashes
+            // Auto-attach cold -6°C quad exhaust overrun flame flashes
             exhaustEffects = GetComponent<BmwExhaustEffects>();
             if (exhaustEffects == null)
             {
@@ -186,6 +193,25 @@ namespace DriftGame.Vehicle
                 exhaustEffects.car = car;
             }
             exhaustEffects.InitializeExhaustEffects();
+
+            // Auto-attach Feature #9: heated glowing brake rotors + 4-wheel & snowbank powder plumes
+            brakeGlowAndSnowFx = GetComponent<BmwBrakeGlowAndSnowFX>();
+            if (brakeGlowAndSnowFx == null)
+            {
+                brakeGlowAndSnowFx = gameObject.AddComponent<BmwBrakeGlowAndSnowFX>();
+                brakeGlowAndSnowFx.car = car;
+            }
+            brakeGlowAndSnowFx.InitializeBrakeAndSnowFx();
+
+            // Auto-attach Feature #10: low drifting winter ground mist + [J] Drift Clipping Zones
+            atmosphereAndClipZones = GetComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
+            if (atmosphereAndClipZones == null)
+            {
+                atmosphereAndClipZones = gameObject.AddComponent<DriftGame.Environment.WinterAtmosphereAndClipZones>();
+                atmosphereAndClipZones.car = car;
+                atmosphereAndClipZones.track = car != null ? car.track : null;
+            }
+            atmosphereAndClipZones.InitializeAtmosphereAndZones();
 
             CacheBaseHeadlightSettings();
             ApplyHeadlightMode();
@@ -413,9 +439,20 @@ namespace DriftGame.Vehicle
         {
             if (HeadlightToastTimer > 0f)
                 HeadlightToastTimer = Mathf.Max(0f, HeadlightToastTimer - dt);
+            if (DriftLookToastTimer > 0f)
+                DriftLookToastTimer = Mathf.Max(0f, DriftLookToastTimer - dt);
 
             var kb = Keyboard.current;
             if (kb == null) return;
+
+            if (kb.kKey.wasPressedThisFrame)
+            {
+                driftLookEnabled = !driftLookEnabled;
+                DriftLookToastText = driftLookEnabled
+                    ? "KAMERA DRIFT LOOK-TO-APEX: WŁĄCZONA  [K]"
+                    : "KAMERA DRIFT LOOK-TO-APEX: WYŁĄCZONA  [K]";
+                DriftLookToastTimer = 2.2f;
+            }
 
             if (kb.cKey.wasPressedThisFrame)
             {
@@ -565,10 +602,22 @@ namespace DriftGame.Vehicle
                     if (kb.eKey.isPressed) manualPeek += 34f;
                 }
 
-                float driftGlance = (car.SpeedKmh > 12f && !isMouseLooking)
-                    ? Mathf.Clamp(car.DriftAngleDeg * 0.38f + smoothedDriftTransitionRate * 0.035f, -20.0f, 20.0f)
-                    : 0f;
-                headLookYaw = Mathf.Lerp(headLookYaw, driftGlance + manualPeek, 1f - Mathf.Exp(-6.2f * dt));
+                // Feature #8: Enhanced Assetto-Corsa / RAVE34 NeckFX "Look-to-Apex + Drift Vector" cockpit head tracking ([K] toggles!)
+                float targetGlance = 0f;
+                if (driftLookEnabled && !isMouseLooking && car.ForwardSpeedMs > 1.8f)
+                {
+                    float speedWeight = Mathf.Clamp01((car.SpeedKmh - 10f) / 36f);
+                    // 1) Look naturally along actual sideways drift travel vector through the windshield!
+                    float driftVectorLook = car.DriftAngleDeg * 0.56f + smoothedDriftTransitionRate * 0.032f;
+                    // 2) Anticipatory steering look-to-apex on corner entry before the rear steps out
+                    float apexSteerLook = car.NormalizedSteer * 7.5f * speedWeight;
+                    // Blend smoothly: steering anticipation dominates straight, drift-vector dominates during slides
+                    float driftBlend = Mathf.Clamp01(Mathf.Abs(car.DriftAngleDeg) / 16f);
+                    targetGlance = Mathf.Clamp(Mathf.Lerp(apexSteerLook, driftVectorLook, driftBlend) * speedWeight, -28.0f, 28.0f);
+                }
+
+                float lookRate = Mathf.Abs(targetGlance + manualPeek) > Mathf.Abs(headLookYaw) ? 7.6f : 5.0f;
+                headLookYaw = Mathf.Lerp(headLookYaw, targetGlance + manualPeek, 1f - Mathf.Exp(-lookRate * dt));
 
                 // Tactile RAVE34 horizon tilt (roll) reacting to sideways G-force AND left<->right transition whip!
                 float targetRoll = Mathf.Clamp(
