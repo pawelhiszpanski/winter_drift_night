@@ -82,6 +82,7 @@ namespace DriftGame.Vehicle
         private BmwInteriorLighting interiorLighting;
         private BmwMirrorAirFreshener mirrorAirFreshener;
         private BmwPowerWindows powerWindows;
+        private BmwSnowTireTracks snowTireTracks;
         private Renderer[] noMotionCockpitRenderers;
         private int lastAppliedCameraMode = -1;
 
@@ -133,6 +134,15 @@ namespace DriftGame.Vehicle
                 powerWindows = gameObject.AddComponent<BmwPowerWindows>();
             }
             powerWindows.InitializePowerWindows();
+
+            // Auto-attach real-time persistent 4-wheel snow tire tracks on road & snowbanks!
+            snowTireTracks = GetComponent<BmwSnowTireTracks>();
+            if (snowTireTracks == null)
+            {
+                snowTireTracks = gameObject.AddComponent<BmwSnowTireTracks>();
+                snowTireTracks.car = car;
+            }
+            snowTireTracks.InitializeTireTracks();
 
             // Upgrade all roadside streetlamps to natural misty atmospheric halos (removes streaky cones without rebuild!)
             DriftGame.Environment.StreetlampAtmosphereUpgrader.ApplyToSceneStreetlamps();

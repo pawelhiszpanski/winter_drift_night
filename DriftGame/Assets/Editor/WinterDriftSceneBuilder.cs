@@ -1063,6 +1063,10 @@ namespace DriftGame.Editor
             // Interactive hold [G]/[T] BMW power front side windows
             carRoot.AddComponent<BmwPowerWindows>();
 
+            // Real-time persistent 4-wheel snow tire tracks on road & snowbanks
+            var snowTracks = carRoot.AddComponent<BmwSnowTireTracks>();
+            snowTracks.car = driftCtrl;
+
             // 9. BMW Xenon/LED Headlights (with Soft Shadows!) + Volumetric Beams + Red Taillights + Rear Snow Spray
             SetupCarLightsAndParticles(carRoot.transform, assets, driftCtrl, cockpitCtrl, volumetricObjects);
 
