@@ -175,6 +175,8 @@ namespace DriftGame.Vehicle
         public string FailureReason { get; private set; } = string.Empty;
         public bool EngineRunning { get; private set; } = true;
         public bool IsCrankingStarter { get; private set; }
+        /// <summary>0..1 progress through the 0.62s starter crank so audio catches fire organically on the final compression stroke.</summary>
+        public float StarterCrankProgress01 { get; private set; }
         /// <summary>1.0 right at V8 cold-start ignition catch, tapering through the open-valve cold-start bark &amp; fast-idle bulgot.</summary>
         public float ColdStartBark01 { get; private set; }
         public bool IsOnBlackIce { get; private set; }
@@ -344,27 +346,33 @@ namespace DriftGame.Vehicle
             if (IsCrankingStarter)
             {
                 starterCrankTimer -= dt;
-                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, 330f, 1f - Mathf.Exp(-14f * dt));
+                StarterCrankProgress01 = Mathf.Clamp01(1f - starterCrankTimer / 0.62f);
+                // Realistic cranking RPM rises slightly on final stroke as cylinders begin catching fire
+                float crankRpm = Mathf.Lerp(260f, 520f, StarterCrankProgress01 * StarterCrankProgress01);
+                engineFlywheelRpm = Mathf.Lerp(engineFlywheelRpm, crankRpm, 1f - Mathf.Exp(-16f * dt));
                 CurrentRpm = engineFlywheelRpm;
                 ColdStartBark01 = 0f;
                 if (starterCrankTimer <= 0f)
                 {
                     IsCrankingStarter = false;
+                    StarterCrankProgress01 = 0f;
                     EngineRunning = true;
-                    coldStartWarmupTimer = 4.8f;
+                    coldStartWarmupTimer = 4.5f;
                     ColdStartBark01 = 1.0f;
-                    // Authentic frosty -6°C BMW M5 S63 open-valve cold-start roar bark (~2650 RPM -> 1420 -> 850 RPM)!
-                    engineFlywheelRpm = 2650f;
-                    CurrentRpm = 2650f;
+                    // Authentic frosty -6°C BMW M5 S63 open-valve cold-start roar bark (~2450 RPM -> 1380 -> 850 RPM)!
+                    engineFlywheelRpm = 2450f;
+                    CurrentRpm = 2450f;
                 }
             }
             else if (coldStartWarmupTimer > 0f)
             {
+                StarterCrankProgress01 = 0f;
                 coldStartWarmupTimer = Mathf.Max(0f, coldStartWarmupTimer - dt);
-                ColdStartBark01 = Mathf.Clamp01(coldStartWarmupTimer / 4.8f);
+                ColdStartBark01 = Mathf.Clamp01(coldStartWarmupTimer / 4.5f);
             }
             else
             {
+                StarterCrankProgress01 = 0f;
                 ColdStartBark01 = 0f;
             }
         }

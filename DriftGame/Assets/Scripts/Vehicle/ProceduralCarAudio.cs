@@ -86,6 +86,8 @@ namespace DriftGame.Vehicle
         private BiquadState lp1L, lp1R;
         private BiquadState lp2L, lp2R;
         private BiquadState popBpState;
+        private BiquadState starterChugBp;
+        private BiquadState starterWhirBp;
         private float dcInL, dcOutL, dcInR, dcOutR;
 
         // Speed-gated snow tire roost & snowbank plow filters + open-window wind, power window motor & cabin micro-sounds
@@ -111,14 +113,13 @@ namespace DriftGame.Vehicle
         private float prevStopThudPulse;
         private float engineRunGain = 1.0f;
         private double starterPhase;
-        private double starterPulsePhase;
-        private float starterLp;
+        private double starterStrokePhase;
         private float ignitionRoarEnv;
-        private double ignitionBoomPhase;
         private bool prevEngineRunningAudio = true;
+        private bool prevCrankingAudio;
 
         // Cached biquad filter coefficients (refreshed every 64 samples)
-        private BiquadCoeffs cSub, cBulgot, cBark, cLp1, cLp2, cPopBp;
+        private BiquadCoeffs cSub, cBulgot, cBark, cLp1, cLp2, cPopBp, cStarterChug, cStarterWhir;
         private int coeffUpdateCounter;
 
         // Thread-safe snapshots (main thread -> audio thread)
@@ -142,6 +143,7 @@ namespace DriftGame.Vehicle
         private volatile int snapRelayIsOn;
         private volatile int snapEngineRunning = 1;
         private volatile int snapCranking;
+        private volatile float snapCrankProgress;
         private volatile float snapColdStartBark;
         private volatile int snapPaused;
         private volatile float snapEngVolScale = 1.0f;
@@ -176,7 +178,9 @@ namespace DriftGame.Vehicle
             pipeL = new float[PipeBufSize];
             pipeR = new float[PipeBufSize];
             cPopBp = MakeBandPassBiquad(310f, 1.6f, (float)sampleRate);
-            UpdateFilterCoefficients(780f, 0f, 0f);
+            cStarterChug = MakeBandPassBiquad(118f, 1.9f, (float)sampleRate);
+            cStarterWhir = MakeBandPassBiquad(470f, 2.8f, (float)sampleRate);
+            UpdateFilterCoefficients(780f, 0.44f, 0.58f);
             engineVolumeScale = PlayerPrefs.GetFloat("BMW_WinterDrift_EngVol", 1.0f);
             ambientVolumeScale = PlayerPrefs.GetFloat("BMW_WinterDrift_AmbVol", 1.0f);
             snapEngVolScale = engineVolumeScale;
@@ -229,6 +233,7 @@ namespace DriftGame.Vehicle
             }
             snapEngineRunning = car.EngineRunning ? 1 : 0;
             snapCranking = car.IsCrankingStarter ? 1 : 0;
+            snapCrankProgress = car.StarterCrankProgress01;
             snapColdStartBark = car.ColdStartBark01;
             snapPaused = Time.timeScale < 0.01f ? 1 : 0;
             snapEngVolScale = Mathf.Clamp(engineVolumeScale, 0f, 1.5f);
@@ -246,19 +251,31 @@ namespace DriftGame.Vehicle
                 return;
             }
 
-            float targetRpm = Mathf.Clamp(snapRpm, 680f, 7600f);
             bool engineRunning = snapEngineRunning != 0;
             bool cranking = snapCranking != 0;
+            float crankProgress = Mathf.Clamp01(snapCrankProgress);
             float coldStartBark = Mathf.Clamp01(snapColdStartBark);
 
-            // Explosive initial cold-start V8 bark impulse right at the exact frame all 8 cylinders catch ignition!
+            // Allow realistic low cranking RPM (240..550 RPM) while starter turns over so real V8 cylinders catch naturally!
+            float targetRpm = cranking
+                ? Mathf.Clamp(snapRpm, 220f, 700f)
+                : Mathf.Clamp(snapRpm, 680f, 7600f);
+
+            if (cranking && !prevCrankingAudio)
+            {
+                starterStrokePhase = 0.0;
+                starterPhase = 0.0;
+                smoothRpm = 240f;
+            }
+            prevCrankingAudio = cranking;
+
+            // Organic open-valve V8 cold-start roar right when the cylinders catch ignition!
             if (engineRunning && !prevEngineRunningAudio)
             {
                 ignitionRoarEnv = 1.0f;
-                ignitionBoomPhase = 0.0;
-                smoothRpm = Mathf.Max(smoothRpm, 2550f);
+                smoothRpm = Mathf.Max(smoothRpm, 2350f);
                 smoothLoad = 0.96f;
-                engineRunGain = 1.0f; // Instant punch — NEVER fade-in-muffle the V8 startup roar!
+                engineRunGain = 1.0f;
             }
             prevEngineRunningAudio = engineRunning;
             float targetThrottle = Mathf.Clamp01(snapThrottle);
@@ -351,27 +368,28 @@ namespace DriftGame.Vehicle
 
             for (int i = 0; i < data.Length; i += channels)
             {
-                smoothRpm += (targetRpm - smoothRpm) * 0.0030f;
+                smoothRpm += (targetRpm - smoothRpm) * (cranking ? 0.008f : 0.0032f);
                 smoothThrottle += (targetThrottle - smoothThrottle) * 0.0035f;
 
                 float rpmNorm = Mathf.Clamp01((smoothRpm - 750f) / 6450f);
-                // During cold-start (-6°C catalyst-heating cycle), Akrapovic exhaust valves stay WIDE OPEN
-                // with rich retarded timing -> massive guttural V8 bulgot roar even with foot off the gas!
-                float coldStartLoadBoost = Mathf.Clamp01(ignitionRoarEnv * 1.15f + coldStartBark * 0.72f);
-                float targetLoad = Mathf.Clamp01(Mathf.Max(smoothThrottle * 0.88f + rpmNorm * 0.18f, coldStartLoadBoost));
-                smoothLoad += (targetLoad - smoothLoad) * (ignitionRoarEnv > 0.1f ? 0.015f : 0.0025f);
+                // Permanent open-valve Akrapovic V8 bulgot character at ALL RPMs (idle, cruising, AND full throttle!),
+                // matching the rich throaty bubbling tone of the cold-start warm-up!
+                float coldStartLoadBoost = Mathf.Clamp01(ignitionRoarEnv * 1.10f + coldStartBark * 0.55f);
+                float openValveBase = 0.44f;
+                float targetLoad = Mathf.Clamp01(Mathf.Max(openValveBase + smoothThrottle * 0.56f + rpmNorm * 0.14f, coldStartLoadBoost));
+                smoothLoad += (targetLoad - smoothLoad) * (ignitionRoarEnv > 0.1f ? 0.014f : 0.0028f);
 
-                // Organic cross-plane V8 cam lope at idle (amplified guttural bulgot during cold-start warm-up!)
-                float coldBulgotAmp = 1.0f + coldStartBark * 0.85f;
                 // Lift-off above 2300 RPM -> trigger Akrapovic/iPE overrun exhaust pops & burbles!
                 if (prevThrottleAudio > 0.32f && smoothThrottle < 0.12f && smoothRpm > 2300f)
                     burbleTimer = 1.25f + Mathf.Abs(NextNoise()) * 0.35f;
                 prevThrottleAudio = smoothThrottle;
 
                 if ((coeffUpdateCounter++ & 63) == 0)
-                    UpdateFilterCoefficients(smoothRpm, smoothLoad, Mathf.Max(acousticOpenness, coldStartBark * 0.85f));
+                    UpdateFilterCoefficients(smoothRpm, smoothLoad, Mathf.Max(acousticOpenness, 0.58f + coldStartBark * 0.25f));
 
-                float camLope = (1f - rpmNorm) * (1f - smoothThrottle) * 0.068f * coldBulgotAmp;
+                // Rich permanent cross-plane V8 lumpy cam bulgot rhythm at idle & low RPM!
+                float coldBulgotAmp = 1.0f + coldStartBark * 0.30f;
+                float camLope = (1f - rpmNorm) * (1f - smoothThrottle * 0.72f) * 0.118f * coldBulgotAmp;
                 float rad0 = (float)(cyclePhase * 6.2831853);
                 float lopeWave = Mathf.Sin(rad0) * 0.55f + Mathf.Sin(rad0 * 2f + 0.7f) * 0.45f;
 
@@ -417,26 +435,26 @@ namespace DriftGame.Vehicle
                 slugL *= revCutMask;
                 slugR *= revCutMask;
 
-                // 2) Cross-Plane V8 Half-Order & Fundamental Sub-Rumble (gives unmistakable deep chest-thumping V8 weight!)
+                // 2) Cross-Plane V8 Half-Order & Fundamental Sub-Rumble (deep permanent Akrapovic V8 bulgot body!)
                 float rad = (float)(cyclePhase * 6.2831853);
-                float idleW = 1f - rpmNorm * 0.5f;
-                float subL = Mathf.Sin(rad * 2f) * (0.22f * idleW)
-                           + Mathf.Sin(rad * 4f + 0.3f) * (0.34f + 0.14f * smoothLoad)
-                           + Mathf.Sin(rad * 5f + 0.8f) * 0.20f
-                           + Mathf.Sin(rad * 6f + 1.1f) * (0.24f + 0.12f * smoothLoad)
-                           + Mathf.Sin(rad * 8f) * (0.32f + 0.22f * smoothLoad);
-                float subR = Mathf.Sin(rad * 2f + 0.9f) * (0.22f * idleW)
-                           + Mathf.Sin(rad * 4f + 1.1f) * (0.34f + 0.14f * smoothLoad)
-                           + Mathf.Sin(rad * 5f + 1.7f) * 0.20f
-                           + Mathf.Sin(rad * 6f + 1.9f) * (0.24f + 0.12f * smoothLoad)
-                           + Mathf.Sin(rad * 8f + 0.78f) * (0.32f + 0.22f * smoothLoad);
+                float idleW = 1f - rpmNorm * 0.45f;
+                float subL = Mathf.Sin(rad * 2f) * (0.30f * idleW)
+                           + Mathf.Sin(rad * 4f + 0.3f) * (0.42f + 0.16f * smoothLoad)
+                           + Mathf.Sin(rad * 5f + 0.8f) * (0.26f * idleW)
+                           + Mathf.Sin(rad * 6f + 1.1f) * (0.28f + 0.14f * smoothLoad)
+                           + Mathf.Sin(rad * 8f) * (0.34f + 0.22f * smoothLoad);
+                float subR = Mathf.Sin(rad * 2f + 0.9f) * (0.30f * idleW)
+                           + Mathf.Sin(rad * 4f + 1.1f) * (0.42f + 0.16f * smoothLoad)
+                           + Mathf.Sin(rad * 5f + 1.7f) * (0.26f * idleW)
+                           + Mathf.Sin(rad * 6f + 1.9f) * (0.28f + 0.14f * smoothLoad)
+                           + Mathf.Sin(rad * 8f + 0.78f) * (0.34f + 0.22f * smoothLoad);
 
                 // Combustion-modulated deep exhaust breath
                 float pulseMag = Mathf.Clamp(Mathf.Abs(slugL) + Mathf.Abs(slugR), 0f, 2f);
-                float deepGas = turbLp2 * (0.40f + 0.60f * pulseMag) * (0.65f + smoothLoad * 0.95f);
+                float deepGas = turbLp2 * (0.48f + 0.65f * pulseMag) * (0.72f + smoothLoad * 0.90f);
 
-                float rawBankL = slugL * 0.78f + subL * 0.42f * revCutMask + deepGas;
-                float rawBankR = slugR * 0.78f + subR * 0.42f * revCutMask + deepGas * 0.94f;
+                float rawBankL = slugL * 0.86f + subL * 0.48f * revCutMask + deepGas;
+                float rawBankR = slugR * 0.86f + subR * 0.48f * revCutMask + deepGas * 0.94f;
 
                 // 3) Damped Dual Tailpipe + X-Pipe Waveguide (real metal exhaust pipe boom, zero metallic whistle!)
                 float fbL = pipeL[(pipeWriteIdx - tapL1) & PipeBufMask] * 0.26f
@@ -489,20 +507,18 @@ namespace DriftGame.Vehicle
                 }
 
                 // 6) Asymmetric Exhaust Tube Saturation + Fixed Muffler Cabinet EQ + 24 dB/oct Low-Pass
-                float coldStartBarkWave = 0f;
+                // 100% organic V8 combustion catch-fire surge (ZERO synthetic sine sweep!)
+                float coldStartSlugBoost = 0f;
                 if (ignitionRoarEnv > 0.002f)
                 {
-                    // Explosive deep V8 ignition chest-thump & raw Akrapovic cold-start bark when the 8 cylinders fire!
-                    ignitionBoomPhase += (58f + ignitionRoarEnv * 48f) * (6.2831853f * invSr);
-                    float lowBoom = Mathf.Sin((float)ignitionBoomPhase) * 0.65f + Mathf.Sin((float)(ignitionBoomPhase * 2.0)) * 0.40f;
-                    coldStartBarkWave = (lowBoom * 0.72f + (slugL + slugR) * 0.52f + turbLp2 * 0.95f) * ignitionRoarEnv;
-                    ignitionRoarEnv *= 0.999935f; // ~0.45s huge initial roar tapering cleanly over ~1.4s into cold fast-idle bulgot!
+                    coldStartSlugBoost = ((slugL + slugR) * 0.48f + turbLp2 * 0.85f) * ignitionRoarEnv;
+                    ignitionRoarEnv *= 0.99993f;
                 }
 
-                float drive = 1.40f + smoothLoad * 1.85f + ignitionRoarEnv * 0.95f;
-                float bias = 0.22f * (0.4f + smoothLoad * 0.6f);
-                float inL = TanhFast((exL * 0.76f + exR * 0.24f + popOut + brapOut + coldStartBarkWave * 0.92f) * drive + bias) - TanhFast(bias);
-                float inR = TanhFast((exR * 0.76f + exL * 0.24f + popOut + brapOut + coldStartBarkWave * 0.88f) * drive + bias) - TanhFast(bias);
+                float drive = 1.82f + smoothLoad * 1.55f + ignitionRoarEnv * 0.65f;
+                float bias = 0.24f * (0.5f + smoothLoad * 0.5f);
+                float inL = TanhFast((exL * 0.76f + exR * 0.24f + popOut + brapOut + coldStartSlugBoost) * drive + bias) - TanhFast(bias);
+                float inR = TanhFast((exR * 0.76f + exL * 0.24f + popOut + brapOut + coldStartSlugBoost * 0.94f) * drive + bias) - TanhFast(bias);
 
                 float fL = lp2L.Process(lp1L.Process(eqBarkL.Process(eqBulgotL.Process(eqSubL.Process(inL, cSub), cBulgot), cBark), cLp1), cLp2);
                 float fR = lp2R.Process(lp1R.Process(eqBarkR.Process(eqBulgotR.Process(eqSubR.Process(inR, cSub), cBulgot), cBark), cLp1), cLp2);
@@ -596,35 +612,42 @@ namespace DriftGame.Vehicle
                     windowThudEnv *= 0.9965f;
                 }
 
-                // Smooth V8 running envelope (instant catch on ignition ON, clean fade-out to 0 on ignition OFF!) + loud physical S63 starter crank!
-                float targetRun = engineRunning ? 1.0f : 0.0f;
-                engineRunGain += (targetRun - engineRunGain) * (engineRunning ? 0.0085f : 0.00065f);
+                // Smooth V8 running envelope: also fades in real V8 cylinder catch-fire coughs during the last 32% of cranking!
+                float crankCatchGain = cranking ? Mathf.Clamp01((crankProgress - 0.64f) / 0.36f) * 0.65f : 0f;
+                float targetRun = engineRunning ? 1.0f : crankCatchGain;
+                engineRunGain += (targetRun - engineRunGain) * (engineRunning ? 0.0085f : (cranking ? 0.0045f : 0.00065f));
 
                 float starterFx = 0f;
                 if (cranking)
                 {
-                    // Authentic loud BMW S63 high-compression V8 starter crank (~5.8 Hz heavy compression chugs + starter gear whine + intake gulp)
-                    starterPulsePhase += 5.8 * (6.2831853 * invSr);
-                    if (starterPulsePhase > 6.2831853) starterPulsePhase -= 6.2831853;
-                    float compPulse = 0.30f + 0.70f * Mathf.Pow(0.5f + 0.5f * Mathf.Sin((float)starterPulsePhase), 1.6f);
-                    float gearPitch = 250f + compPulse * 68f;
-                    starterPhase += gearPitch * (6.2831853 * invSr);
-                    if (starterPhase > 6.2831853) starterPhase -= 6.2831853;
+                    // Authentic physical BMW V8 planetary starter crank (ZERO cartoon synth beep!):
+                    // ~4.6 heavy dry piston compression chugs/sec + subtle filtered mechanical gear whir that dips on TDC compression!
+                    double strokeHz = 4.5 + crankProgress * 1.4;
+                    starterStrokePhase += strokeHz * invSr;
+                    if (starterStrokePhase >= 1.0) starterStrokePhase -= 1.0;
 
-                    float whine = Mathf.Sin((float)starterPhase) * 0.52f
-                                + Mathf.Sin((float)(starterPhase * 2.0)) * 0.26f
-                                + Mathf.Sin((float)(starterPhase * 3.0)) * 0.12f;
-                    float bodyThump = Mathf.Sin((float)starterPulsePhase) * 0.58f
-                                    + Mathf.Sin((float)(starterPulsePhase * 2.0) + 0.6f) * 0.42f;
-                    float mechGrit = turbLp2 * (0.45f + 0.85f * compPulse);
-                    float rawStarter = whine * compPulse * 0.52f + bodyThump * 0.68f + mechGrit * 0.62f;
-                    starterLp += 0.16f * (rawStarter - starterLp);
-                    starterFx = TanhFast(starterLp * 1.45f) * 0.72f * engVol * Mathf.Lerp(0.92f, 1.18f, acousticOpenness);
+                    float stRad = (float)(starterStrokePhase * 6.2831853);
+                    // Sharp, dry TDC cylinder compression pulse ("chug... chug... chug...")
+                    float tdcLoad = Mathf.Pow(0.5f + 0.5f * Mathf.Sin(stRad), 3.2f);
+                    float chugExciter = (wn * 0.75f + turbLp2 * 1.15f) * (0.18f + 0.82f * tdcLoad);
+                    float dryChug = starterChugBp.Process(chugExciter, cStarterChug) * 2.15f;
+
+                    // Subtle textured pinion/brush mechanical whir (speed dips ~18% fighting compression!)
+                    double gearFreq = 445.0 * (1.0 - 0.18 * tdcLoad) * (0.94 + 0.14 * crankProgress);
+                    starterPhase += gearFreq * invSr;
+                    if (starterPhase >= 1.0) starterPhase -= 1.0;
+                    // Gritty mechanical tooth pulse (band-passed, NEVER a raw pure sine siren!)
+                    float tooth = (starterPhase < 0.35 ? 1f : -0.55f) * 0.35f + wn * 0.65f;
+                    float gearWhir = starterWhirBp.Process(tooth * (0.45f + 0.55f * (1f - tdcLoad * 0.45f)), cStarterWhir) * 0.72f;
+
+                    // Fade starter out cleanly right as the V8 catches fire
+                    float starterFadeOut = 1f - Mathf.Clamp01((crankProgress - 0.78f) / 0.22f);
+                    starterFx = TanhFast((dryChug + gearWhir) * 1.25f) * 0.62f * starterFadeOut * engVol * Mathf.Lerp(0.92f, 1.15f, acousticOpenness);
                 }
 
-                // Cold-start open-valve exhaust boost so the initial V8 bark hits loud, deep, and guttural!
-                float coldStartGainBoost = 1.0f + ignitionRoarEnv * 0.62f + coldStartBark * 0.28f;
-                float volContour = (0.58f + smoothThrottle * 0.28f + rpmNorm * 0.14f) * coldStartGainBoost * Mathf.Lerp(0.92f, 1.12f, acousticOpenness) * engVol * engineRunGain;
+                // Full rich permanent V8 bulgot contour + extra punch on cold-start catch!
+                float coldStartGainBoost = 1.0f + ignitionRoarEnv * 0.48f + coldStartBark * 0.14f;
+                float volContour = (0.72f + smoothThrottle * 0.22f + rpmNorm * 0.12f) * coldStartGainBoost * Mathf.Lerp(0.94f, 1.12f, acousticOpenness) * engVol * engineRunGain;
                 float outL = TanhFast(cleanL * volContour + starterFx + envSnow + windowFx);
                 float outR = TanhFast(cleanR * volContour + starterFx + envSnow + windowFx);
 
@@ -659,10 +682,10 @@ namespace DriftGame.Vehicle
             float rpmNorm = Mathf.Clamp01((rpm - 750f) / 6450f);
             float sr = (float)sampleRate;
 
-            // Fixed physical BMW M5 F10 Akrapovic muffler resonances (deep, muscular, ZERO whistle!)
-            cSub = MakePeakBiquad(74f + rpmNorm * 22f, 0.90f, 10.0f + (1f - rpmNorm) * 3.0f, sr);
-            cBulgot = MakePeakBiquad(160f + rpmNorm * 70f, 1.25f, 7.0f + load * 3.0f, sr);
-            cBark = MakePeakBiquad(340f + rpmNorm * 190f, 1.40f, 1.0f + load * 6.0f, sr);
+            // Fixed physical BMW M5 F10 Akrapovic muffler resonances (deep permanent chest-thumping V8 bulgot!)
+            cSub = MakePeakBiquad(72f + rpmNorm * 22f, 0.88f, 11.8f + (1f - rpmNorm) * 2.5f, sr);
+            cBulgot = MakePeakBiquad(154f + rpmNorm * 68f, 1.20f, 8.8f + load * 2.6f, sr);
+            cBark = MakePeakBiquad(330f + rpmNorm * 185f, 1.38f, 2.2f + load * 5.2f, sr);
 
             // Steep 24 dB/oct low-pass smoothly opens as side windows roll down or camera switches outside!
             float baseCut = Mathf.Lerp(540f, 680f, openness);
