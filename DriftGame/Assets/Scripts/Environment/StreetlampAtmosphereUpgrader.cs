@@ -15,15 +15,62 @@ namespace DriftGame.Environment
         {
             Mesh haloQuad = GetOrCreateHaloQuadMesh();
 
-            // 1. Replace every rigid streaky StreetlampVolumetricCone mesh with our GPU-billboarded mist halo quad
+            // 1. Replace every rigid streaky StreetlampVolumetricCone mesh with our GPU-billboarded downward mist veil
+            //    and cap the top of every LampFixture with an opaque metal cowl so no bloom bleeds upward!
             var renderers = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
             Material upgradedLampMat = null;
+            Material darkCowlMat = null;
+            bool dimmedBulbMat = false;
 
             for (int i = 0; i < renderers.Length; i++)
             {
                 MeshRenderer mr = renderers[i];
                 if (mr == null) continue;
                 string name = mr.gameObject.name;
+
+                if (name == "Pole" && darkCowlMat == null)
+                {
+                    darkCowlMat = mr.sharedMaterial;
+                }
+                else if (name == "LampFixture")
+                {
+                    // Trim excessive spherical bloom on the bulb box while keeping a crisp warm glowing underside
+                    if (!dimmedBulbMat && mr.sharedMaterial != null && mr.sharedMaterial.HasProperty("_EmissionColor"))
+                    {
+                        dimmedBulbMat = true;
+                        mr.sharedMaterial.SetColor("_EmissionColor", new Color(2.4f, 1.75f, 1.05f, 1f));
+                    }
+
+                    // Add a dark metal hood cap right on top of the bulb housing so the top stays physically dark
+                    Transform lampRoot = mr.transform.parent;
+                    if (lampRoot != null && lampRoot.Find("LampMetalHood") == null)
+                    {
+                        var hood = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        hood.name = "LampMetalHood";
+                        Object.Destroy(hood.GetComponent<Collider>());
+                        hood.transform.SetParent(lampRoot, false);
+                        hood.transform.localPosition = mr.transform.localPosition + new Vector3(0f, 0.048f, 0f);
+                        hood.transform.localScale = new Vector3(0.40f, 0.065f, 0.62f);
+                        var hmr = hood.GetComponent<MeshRenderer>();
+                        if (darkCowlMat != null)
+                        {
+                            hmr.sharedMaterial = darkCowlMat;
+                        }
+                        else
+                        {
+                            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+                            if (lit != null)
+                            {
+                                darkCowlMat = new Material(lit) { name = "StreetlampMetalCowl_Mat" };
+                                darkCowlMat.SetColor("_BaseColor", new Color(0.06f, 0.065f, 0.075f, 1f));
+                                darkCowlMat.SetFloat("_Smoothness", 0.35f);
+                                hmr.sharedMaterial = darkCowlMat;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
                 if (!name.Contains("StreetlampVolumetricCone") && !name.Contains("StreetlampMistHalo"))
                     continue;
 
@@ -64,9 +111,9 @@ namespace DriftGame.Environment
             if (mat == null) return;
             mat.SetFloat("_BillboardHalo", 1f);
             mat.SetFloat("_CullMode", 0f);
-            mat.SetColor("_BeamColor", new Color(1.18f, 0.86f, 0.52f, 0.34f));
-            mat.SetVector("_HaloSize", new Vector4(8.8f, 9.8f, 0f, 0f));
-            mat.SetFloat("_Intensity", 0.92f);
+            mat.SetColor("_BeamColor", new Color(1.18f, 0.86f, 0.52f, 0.36f));
+            mat.SetVector("_HaloSize", new Vector4(8.4f, 8.6f, 0f, 0f));
+            mat.SetFloat("_Intensity", 0.90f);
             mat.SetFloat("_DepthFade", 2.6f);
             mat.SetFloat("_NearCameraFade", 2.4f);
             mat.SetFloat("_NoiseScale", 0.22f);

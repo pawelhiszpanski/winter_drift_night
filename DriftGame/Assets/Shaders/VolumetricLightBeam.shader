@@ -125,18 +125,22 @@ Shader "DriftGame/VolumetricLightBeam"
 
                 if (_BillboardHalo > 0.5h)
                 {
-                    // Camera-aligned natural winter mist halo anchored at the streetlamp bulb!
-                    // Completely eliminates rigid triangle cone silhouettes and vertical polygon stripes!
+                    // Vertical-axis billboard anchored right under the streetlamp cowl:
+                    // uses WORLD UP so the solid metal lamp hood cutoff stays strictly horizontal regardless of camera pitch!
                     float3 bulbWS = TransformObjectToWorld(float3(0.0, 0.0, 0.0));
-                    float3 camRight = normalize(UNITY_MATRIX_V[0].xyz);
-                    float3 camUp    = normalize(UNITY_MATRIX_V[1].xyz);
+                    float3 toCam = _WorldSpaceCameraPos.xyz - bulbWS;
+                    toCam.y = 0.0;
+                    float toCamLen = max(0.0001, length(toCam));
+                    float3 camRight = normalize(cross(float3(0.0, 1.0, 0.0), toCam / toCamLen));
+                    float3 worldUp  = float3(0.0, 1.0, 0.0);
 
-                    // Shift quad slightly downward so bulb sits at upper-center (uv.y = 0.72) and mist hangs naturally below
-                    float2 qOff = (input.uv - float2(0.5, 0.72)) * _HaloSize.xy;
-                    float3 posWS = bulbWS + camRight * qOff.x + camUp * qOff.y;
+                    // Anchor bulb near top of quad (uv.y = 0.88) so the entire mist volume hangs DOWNWARD under the metal hood!
+                    float2 qOff = (input.uv - float2(0.5, 0.88)) * _HaloSize.xy;
+                    float3 posWS = bulbWS + camRight * qOff.x + worldUp * qOff.y;
 
                     output.positionWS = posWS;
-                    output.positionOS = input.positionOS.xyz;
+                    // Pass local quad offset (x = horizontal m, y = vertical m relative to lamp cowl) in positionOS.xy
+                    output.positionOS = float3(qOff.x, qOff.y, 0.0);
                     output.positionCS = TransformWorldToHClip(posWS);
                     output.uv = input.uv;
                     output.screenPos = ComputeScreenPos(output.positionCS);
@@ -177,34 +181,41 @@ Shader "DriftGame/VolumetricLightBeam"
 
                 if (_BillboardHalo > 0.5h)
                 {
-                    // Natural winter streetlamp atmospheric scatter:
-                    // 1) Tight warm Mie-scattering glow right around the lamp bulb (round, ZERO stripes!)
-                    // 2) Ultra-soft wide diffused downward mist aura in the snowy air (ZERO hard cone triangle!)
-                    float2 rel = input.uv - float2(0.5, 0.72);
-                    float rBulb = length(rel * float2(1.0, 1.08));
+                    // Physically realistic cobra-head streetlamp atmospheric scatter:
+                    // Solid metal lamp hood blocks ALL light going upward (dy > 0) — light ONLY fans downward into the snowy air!
+                    float dxM = input.positionOS.x; // meters horizontally from bulb center
+                    float dyM = input.positionOS.y; // meters vertically (+ above cowl, - below cowl)
 
-                    half coreHalo = (half)(exp(-rBulb * rBulb * 68.0) * 0.90 + exp(-rBulb * rBulb * 15.0) * 0.34);
+                    // Strict physical lamp-hood shadow cutoff right at the bottom lip of the metal cowl!
+                    half cowlCutoff = (half)smoothstep(0.04, -0.14, dyM);
+                    if (cowlCutoff <= 0.002h) return half4(0, 0, 0, 0);
 
-                    // Soft downward-drifting atmospheric mist bell (smooth Gaussian laterally & vertically)
-                    float down = max(0.0, -rel.y);
-                    float up = max(0.0, rel.y);
-                    float sigmaX = 0.115 + down * 0.30;
-                    float latBell = exp(-(rel.x * rel.x) / (2.0 * sigmaX * sigmaX));
-                    float vertBell = exp(-down * 4.4) * exp(-up * 11.5);
-                    half mistVeil = (half)(latBell * vertBell * 0.28);
+                    // 1) Crisp compact warm-amber glass-lens bloom strictly on the UNDERSIDE of the lamp
+                    float2 lensRel = float2(dxM * 1.25, (dyM + 0.10) * 1.75);
+                    float rLens = length(lensRel);
+                    half lensGlow = (half)(exp(-rLens * rLens * 3.1) * 0.68 * smoothstep(0.03, -0.12, dyM));
 
-                    // Guaranteed zero-border radial window well inside the quad edges
+                    // 2) Silky downward-opening ~115 deg snowy air mist veil below the reflector cowl (zero hard cone edges!)
+                    float downM = max(0.0, -dyM);
+                    float sigmaX = 0.42 + downM * 0.62;
+                    float lateralBell = exp(-(dxM * dxM) / (2.0 * sigmaX * sigmaX));
+                    // Angular cowl reflector cutoff prevents sideways light leaking horizontally out of the top rim
+                    float horzSlope = abs(dxM) / max(0.12, downM + 0.06);
+                    half reflectorCut = (half)(1.0 - smoothstep(1.15, 2.35, horzSlope));
+                    float vertDecay = exp(-downM * 0.46) * smoothstep(0.0, 0.28, downM);
+                    half mistVeil = (half)(lateralBell * vertDecay * 0.34) * reflectorCut;
+
+                    // Guaranteed zero-border radial window well inside quad edges
                     float2 edgeDist = min(input.uv, 1.0 - input.uv);
-                    half edgeMask = (half)(smoothstep(0.0, 0.18, edgeDist.x) * smoothstep(0.0, 0.18, edgeDist.y));
+                    half edgeMask = (half)(smoothstep(0.0, 0.14, edgeDist.x) * smoothstep(0.0, 0.14, edgeDist.y));
 
-                    // Slight distance attenuation so very distant streetlamps look delicate instead of huge blobs
+                    // Gentle distance attenuation so far streetlamps stay crisp & atmospheric
                     half distFade = (half)saturate(1.15 - camDist / 135.0);
 
-                    half haloShape = (coreHalo + mistVeil * fogNoise) * edgeMask * distFade;
+                    half haloShape = (lensGlow + mistVeil * fogNoise) * cowlCutoff * edgeMask * distFade;
                     half alpha = saturate(_BeamColor.a * _Intensity * haloShape * depthSoft * nearFade);
 
-                    // Warmer golden center near bulb, slightly cooler misty amber further out
-                    half3 col = lerp(_BeamColor.rgb * 0.85h, _BeamColor.rgb * 1.25h, saturate(coreHalo));
+                    half3 col = lerp(_BeamColor.rgb * 0.86h, _BeamColor.rgb * 1.22h, saturate(lensGlow));
                     return half4(col * _Intensity, alpha);
                 }
 

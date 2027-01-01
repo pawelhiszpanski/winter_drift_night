@@ -2,10 +2,13 @@ Shader "DriftGame/SnowTireTrack"
 {
     Properties
     {
-        _TroughColor("Compressed Snow Trough Color", Color) = (0.34, 0.41, 0.52, 1.0)
-        _ShoulderColor("Displaced Snow Shoulder Color", Color) = (0.86, 0.91, 0.98, 1.0)
-        _GrooveDepth("Normal Relief Depth", Range(0.2, 2.5)) = 1.25
-        _TrackOpacity("Track Visibility", Range(0.1, 1.0)) = 0.88
+        _TroughColor("Compacted Snow Trough Albedo", Color) = (0.64, 0.71, 0.82, 1.0)
+        _IceTintColor("Packed Ice / Shadow Cavity Tint", Color) = (0.36, 0.48, 0.68, 1.0)
+        _ShoulderColor("Displaced Powdery Snow Berm Albedo", Color) = (0.93, 0.96, 1.00, 1.0)
+        _GrooveDepth("3D Sculpted Relief Depth", Range(0.2, 2.8)) = 1.65
+        _ParallaxDepth("Parallax Trench Depth", Range(0.0, 0.09)) = 0.042
+        _SparkleStrength("Packed Snow Ice Sparkle", Range(0.0, 2.0)) = 0.65
+        _TrackOpacity("Track Visibility", Range(0.1, 1.0)) = 0.94
     }
 
     SubShader
@@ -37,6 +40,7 @@ Shader "DriftGame/SnowTireTrack"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
 
@@ -45,8 +49,11 @@ Shader "DriftGame/SnowTireTrack"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _TroughColor;
+                half4 _IceTintColor;
                 half4 _ShoulderColor;
                 half  _GrooveDepth;
+                float _ParallaxDepth;
+                half  _SparkleStrength;
                 half  _TrackOpacity;
             CBUFFER_END
 
@@ -54,7 +61,7 @@ Shader "DriftGame/SnowTireTrack"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS   : NORMAL;
-                float4 tangentOS  : TANGENT; // xyz = across-track right dir, w = +1
+                float4 tangentOS  : TANGENT; // xyz = across-track right dir, w = drift lateral push sign
                 float2 uv         : TEXCOORD0; // x = across track [0..1], y = rolled distance in meters
                 half4  color      : COLOR;     // r = depth, g = slip/drift smear, b = snowbank factor, a = fade alpha
             };
@@ -90,6 +97,13 @@ Shader "DriftGame/SnowTireTrack"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
+            float Fbm2(float2 p)
+            {
+                float v = 0.62 * ValueNoise2D(p);
+                v += 0.38 * ValueNoise2D(p * 2.35 + float2(17.3, 9.1));
+                return v;
+            }
+
             Varyings Vert(Attributes input)
             {
                 Varyings o;
@@ -105,6 +119,53 @@ Shader "DriftGame/SnowTireTrack"
                 return o;
             }
 
+            // Evaluates heightfield of the carved snow trench + winter tire tread + raised crumbly snow berms
+            void EvaluateTrackRelief(
+                float s, float distM, float2 worldXZ, half trackDepth, half slipSmear, half bankFactor,
+                out float heightVal, out half troughMask, out half bermMask, out half innerWallMask, out half treadHighlight)
+            {
+                float absS = abs(s);
+
+                // Multi-scale organic snow-crumb breakup so tracks NEVER look like clean laser-cut stripes!
+                float clumpCoarse = Fbm2(float2(s * 3.8 + worldXZ.x * 1.4, distM * 2.9 + worldXZ.y * 1.4));
+                float clumpFine   = ValueNoise2D(worldXZ * 24.0);
+                float edgeJitter  = (clumpCoarse - 0.5) * 0.14 + (clumpFine - 0.5) * 0.06;
+                float sOrganic    = absS + edgeJitter;
+
+                // Cross-section zones:
+                // |s| < 0.48        -> sunken compacted snow/ice tire contact trough
+                // |s| in 0.44..0.64 -> steep beveled trench wall catching strong 3D rim light & cavity shadow
+                // |s| in 0.56..0.90 -> raised fluffy displaced snow berm ridge piled beside the tire!
+                troughMask    = 1.0h - (half)smoothstep(0.42, 0.58, sOrganic);
+                innerWallMask = (half)(smoothstep(0.36, 0.52, sOrganic) * (1.0 - smoothstep(0.56, 0.72, sOrganic)));
+                bermMask      = (half)(smoothstep(0.48, 0.65, sOrganic) * (1.0 - smoothstep(0.76, 0.98, sOrganic)));
+
+                // Winter Michelin Pilot Alpin V-chevron tread lugs + twin water/snow evacuation channels
+                float chevronFreq = distM * 14.5 - absS * 2.6;
+                float lugWave     = sin(chevronFreq * 6.28318);
+                float lugBlock    = smoothstep(-0.22, 0.45, lugWave);
+                float sipeNotch   = smoothstep(0.30, 0.85, sin((distM * 42.0 - absS * 5.0) * 6.28318));
+                float rib1 = 1.0 - smoothstep(0.025, 0.075, abs(absS - 0.15));
+                float rib2 = 1.0 - smoothstep(0.022, 0.065, abs(absS - 0.34));
+                float cleanTread = saturate(lugBlock * (0.78 + 0.14 * sipeNotch) + 0.16 - (rib1 + rib2) * 0.68);
+
+                // Sideways drift churn ridges & broken snow slush streaks when sliding
+                float driftStreak = Fbm2(float2(s * 14.0 + distM * 1.4, distM * 3.4));
+                float churnCrumb  = ValueNoise2D(float2(s * 28.0, distM * 16.0));
+                float driftTread  = saturate(driftStreak * 0.75 + churnCrumb * 0.25);
+
+                float treadPattern = lerp(cleanTread, driftTread, (float)slipSmear);
+                treadHighlight = (half)treadPattern;
+
+                // Continuous sculpted height profile:
+                // -0.70 inside deep trough + tread lugs, rising up to +0.58 on the lumpy snow berms!
+                float depthAmp = 0.70 + (float)trackDepth * 0.38 + (float)bankFactor * 0.32;
+                float troughFloor = -0.68 * depthAmp + (treadPattern - 0.5) * 0.22 * (1.0 - (float)slipSmear * 0.35);
+                float bermCrest   = (0.42 + clumpCoarse * 0.34 + clumpFine * 0.14) * (0.75 + (float)bankFactor * 0.45 + (float)slipSmear * 0.30);
+
+                heightVal = troughFloor * (float)troughMask + bermCrest * (float)bermMask;
+            }
+
             half4 Frag(Varyings i) : SV_Target
             {
                 half fadeA = i.color.a;
@@ -114,64 +175,84 @@ Shader "DriftGame/SnowTireTrack"
                 half slipSmear  = i.color.g;
                 half bankFactor = i.color.b;
 
-                // Across-track coordinate s in [-1..+1] (0 = center of tire contact patch)
-                float s = i.uv.x * 2.0 - 1.0;
-                float absS = abs(s);
-
-                // Organic snowy edge breakup so edges look like crumbled snow, never a flat ruler stripe!
-                float edgeNoise = ValueNoise2D(float2(i.uv.x * 9.0, i.uv.y * 4.5));
-                float grainNoise = ValueNoise2D(i.positionWS.xz * 18.0);
-                float sNoisy = absS + (edgeNoise - 0.5) * 0.11;
-
-                // 1. Sunken tire trough (|s| < 0.68) vs raised displaced snow shoulders (0.66 < |s| < 0.96)
-                half troughMask = 1.0h - (half)smoothstep(0.56, 0.78, sNoisy);
-                half shoulderMask = (half)smoothstep(0.58, 0.76, sNoisy) * (1.0h - (half)smoothstep(0.80, 0.98, sNoisy));
-                half outerFade = 1.0h - (half)smoothstep(0.86, 1.0, absS);
-
-                // 2. Winter tire V-chevron tread lugs when rolling cleanly vs churned drift scrape grooves when sliding!
-                float chevronPhase = i.uv.y * 15.5 - absS * 2.8;
-                float treadLugs = smoothstep(-0.15, 0.55, sin(chevronPhase * 6.28318));
-                // Twin center water/snow evacuation channels on BMW winter tires (265/295mm tread pattern)
-                float centerChannel1 = 1.0 - smoothstep(0.03, 0.09, abs(absS - 0.21));
-                float centerChannel2 = 1.0 - smoothstep(0.025, 0.075, abs(absS - 0.44));
-                float cleanTread = saturate(treadLugs * 0.72 + 0.28 - (centerChannel1 + centerChannel2) * 0.55);
-
-                // Sideways drift churn grooves (longitudinal/diagonal scraped snow streaks)
-                float driftGrooves = ValueNoise2D(float2(i.uv.x * 22.0 + i.uv.y * 1.6, i.uv.y * 3.8));
-                half treadRelief = (half)lerp(cleanTread, driftGrooves, (float)slipSmear);
-
-                // 3. Analytical 3D sculpted groove normal (concave inner trough walls + convex outer snow shoulders!)
-                //    This catches headlights, brake lights, streetlamps & moonlight with genuine 3D trench depth!
-                float wallSlope = (smoothstep(0.42, 0.70, absS) * (1.0 - smoothstep(0.70, 0.86, absS))) * sign(s);
-                float shoulderOuterSlope = (smoothstep(0.76, 0.94, absS)) * sign(s);
-                float lateralTilt = (-wallSlope * 0.85 + shoulderOuterSlope * 0.48) * (float)(_GrooveDepth * (0.55h + trackDepth * 0.55h));
-                float lugSlope = cos(chevronPhase * 6.28318) * (1.0 - (float)slipSmear) * (float)troughMask * 0.26;
-
-                half3 N = normalize(i.normalWS + i.rightWS * (half)lateralTilt + i.fwdWS * (half)lugSlope);
                 half3 V = GetWorldSpaceNormalizeViewDir(i.positionWS);
+                half3 geomN = normalize(i.normalWS);
+                half3 rightDir = normalize(i.rightWS);
+                half3 fwdDir = normalize(i.fwdWS);
 
-                // 4. Compressed snow trough vs fluffy displaced snow shoulder albedo
-                half deeperTone = saturate(0.72h + trackDepth * 0.28h + bankFactor * 0.22h);
-                half3 troughCol = _TroughColor.rgb * (0.78h + treadRelief * 0.34h + (half)grainNoise * 0.12h);
-                // Compressed icy tire ruts darken slightly more when slipping/digging deep
-                troughCol *= lerp(1.0h, 0.80h, saturate(slipSmear * 0.65h + bankFactor * 0.45h));
-                half3 shoulderCol = _ShoulderColor.rgb * (0.86h + (half)grainNoise * 0.18h);
+                // Tangent-space view direction for subtle Parallax Occlusion trench depth!
+                float vRight = dot(V, rightDir);
+                float vFwd   = dot(V, fwdDir);
+                float vUp    = max(0.28, dot(V, geomN));
 
-                half shoulderWeight = saturate(shoulderMask * 1.15h);
-                half3 albedo = lerp(troughCol, shoulderCol, shoulderWeight);
+                float s0 = i.uv.x * 2.0 - 1.0;
+                float absS0 = abs(s0);
 
-                // Slightly glossier packed ice inside compressed tire tracks vs matte fluffy shoulders
-                half smoothness = lerp(0.32h + slipSmear * 0.14h, 0.10h, shoulderWeight);
-                half grooveAo = lerp(1.0h - 0.36h * deeperTone, 1.0h, shoulderWeight);
+                // 2-step parallax relief shift pushes the compressed tire floor visibly DOWN below the raised snow lips!
+                float rawTroughWeight = 1.0 - smoothstep(0.42, 0.66, absS0);
+                float pScale = _ParallaxDepth * (0.75 + (float)trackDepth * 0.45) * rawTroughWeight / vUp;
+                float sP = clamp(s0 - vRight * pScale * 2.2, -1.0, 1.0);
+                float dP = i.uv.y - vFwd * pScale * 0.55;
 
-                // 5. Full URP Forward+ lighting (Moon + BMW Xenon Headlights + Streetlamps + Red Brake & White Reverse Lights!)
-                half3 ambient = SampleSH(N) * 0.65h + half3(0.035h, 0.052h, 0.088h);
+                // Sample heightfield at center + right + forward offsets to derive razor-sharp 3D sculpted normals!
+                float hC, hR, hF;
+                half troughMask, bermMask, innerWallMask, treadRelief;
+                half dummy1, dummy2, dummy3, dummy4;
+
+                EvaluateTrackRelief(sP, dP, i.positionWS.xz, trackDepth, slipSmear, bankFactor,
+                    hC, troughMask, bermMask, innerWallMask, treadRelief);
+                EvaluateTrackRelief(sP + 0.032, dP, i.positionWS.xz + rightDir.xz * 0.015, trackDepth, slipSmear, bankFactor,
+                    hR, dummy1, dummy2, dummy3, dummy4);
+                EvaluateTrackRelief(sP, dP + 0.024, i.positionWS.xz + fwdDir.xz * 0.024, trackDepth, slipSmear, bankFactor,
+                    hF, dummy1, dummy2, dummy3, dummy4);
+
+                float dHdS = (hR - hC) / 0.032;
+                float dHdD = (hF - hC) / 0.024;
+                float reliefGain = (float)_GrooveDepth * 0.24;
+
+                // Combine geometric 3D berm mesh normal with fine parallax trench-wall & tread-lug relief normal!
+                half3 N = normalize(geomN - rightDir * (half)(dHdS * reliefGain) - fwdDir * (half)(dHdD * reliefGain * 0.72));
+
+                // Granular snow texture & micro-crystalline ice glint (matches WinterSnowSSS.shader!)
+                float grain = Fbm2(i.positionWS.xz * 19.0);
+                float crumb = ValueNoise2D(i.positionWS.xz * 44.0);
+
+                // Realistic winter compacted snow vs displaced powdery snow berm colors (NOT flat black asphalt!)
+                // Deep packed tread bottom takes on authentic arctic-blue packed-snow shadow tint!
+                half cavityFactor = saturate(troughMask * (1.0h - treadRelief * 0.55h) + innerWallMask * 0.45h);
+                half3 compressedSnow = lerp(_TroughColor.rgb, _IceTintColor.rgb, cavityFactor * (0.48h + trackDepth * 0.24h + slipSmear * 0.16h));
+                compressedSnow *= (0.86h + treadRelief * 0.22h + (half)grain * 0.10h);
+
+                // Displaced powdery snow berms match the bright crisp road snow with granular clump variation
+                half3 bermSnow = _ShoulderColor.rgb * (0.88h + (half)grain * 0.14h + (half)crumb * 0.06h);
+
+                half bermMix = saturate(bermMask * 1.25h);
+                half3 albedo = lerp(compressedSnow, bermSnow, bermMix);
+
+                // Cavity Ambient Occlusion darkens ONLY the sunken trench bottom & tread valleys — raised snow berms stay bright!
+                half trenchAO = lerp(1.0h - 0.34h * (0.65h + trackDepth * 0.35h) * (1.0h - treadRelief * 0.45h), 1.04h, bermMix);
+                // Glossier compacted ice sheen inside tire rut vs matte fluffy displaced snow berms
+                half smoothness = lerp(0.38h + slipSmear * 0.18h, 0.12h, bermMix);
+
+                // World-space snow-crystal micro-sparkle (glitters softly in headlights & streetlamps!)
+                float2 spCell = floor(i.positionWS.xz * 58.0);
+                float spRand = Hash21(spCell + floor(V.xz * 5.0));
+                half sparkle = (half)(pow(saturate(spRand), 18.0) * _SparkleStrength * (0.45 + 0.55 * (float)troughMask));
+
+                // Subsurface snow wrap lighting matching WinterSnowSSS.shader so tracks blend organically into snow!
+                half3 sssBlue = half3(0.28h, 0.50h, 0.82h);
+                half3 ambient = (SampleSH(N) * 0.72h + half3(0.052h, 0.078h, 0.128h)) * albedo * trenchAO;
+
                 Light mainLight = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
-                half ndlMain = saturate(dot(N, mainLight.direction) * 0.85h + 0.15h);
-                half3 lit = (ambient + mainLight.color * (ndlMain * mainLight.shadowAttenuation)) * albedo * grooveAo;
+                half ndlRaw = dot(N, mainLight.direction);
+                half ndlWrap = saturate((ndlRaw + 0.28h) / 1.28h);
+                half3 mainDiff = mainLight.color * (ndlWrap * mainLight.shadowAttenuation) * albedo * trenchAO;
+                // Subtle cool blue SSS bounce inside snow shadows
+                mainDiff += mainLight.color * (saturate(-ndlRaw) * 0.10h * mainLight.shadowAttenuation) * sssBlue * albedo;
 
                 half3 Hmain = normalize(mainLight.direction + V);
-                lit += mainLight.color * (pow(saturate(dot(N, Hmain)), 22.0h) * smoothness * 0.18h * mainLight.shadowAttenuation);
+                half specMain = pow(saturate(dot(N, Hmain)), 28.0h) * smoothness * 0.24h + sparkle * 0.35h;
+                half3 lit = ambient + mainDiff + mainLight.color * (specMain * mainLight.shadowAttenuation);
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 InputData inputData = (InputData)0;
@@ -185,18 +266,25 @@ Shader "DriftGame/SnowTireTrack"
                 LIGHT_LOOP_BEGIN(pixelLightCount)
                     Light addLight = GetAdditionalLight(lightIndex, i.positionWS, inputData.shadowMask);
                     half atten = addLight.distanceAttenuation * addLight.shadowAttenuation;
-                    half ndl = saturate(dot(N, addLight.direction));
-                    lit += addLight.color * (atten * (ndl * 0.92h + 0.08h)) * albedo * grooveAo;
+                    half ndlAdd = dot(N, addLight.direction);
+                    half ndlAddWrap = saturate((ndlAdd + 0.24h) / 1.24h);
+                    lit += addLight.color * (atten * ndlAddWrap) * albedo * trenchAO;
 
+                    // Crisp specular sheen on packed snow ruts & raised snow-berm highlight catch from headlights/lamps!
                     half3 H = normalize(addLight.direction + V);
-                    lit += addLight.color * (atten * pow(saturate(dot(N, H)), 24.0h) * smoothness * 0.28h);
+                    half ndh = saturate(dot(N, H));
+                    half specAdd = pow(ndh, 30.0h) * smoothness * 0.38h + sparkle * pow(ndh, 8.0h) * 0.65h;
+                    lit += addLight.color * (atten * specAdd);
                 LIGHT_LOOP_END
                 #endif
 
                 lit = MixFog(lit, i.fogFactor);
 
-                half shapeAlpha = saturate(troughMask * (0.76h + trackDepth * 0.24h) + shoulderMask * (0.48h + bankFactor * 0.32h));
-                half finalAlpha = saturate(shapeAlpha * outerFade * fadeA * _TrackOpacity);
+                // Organic ragged snowy edge dissolve — zero sharp straight-tape boundary!
+                float edgeDissolve = Fbm2(float2(s0 * 4.5, i.uv.y * 3.8));
+                half outerFade = 1.0h - (half)smoothstep(0.76, 1.0, absS0 + (edgeDissolve - 0.5) * 0.16);
+                half coverage = saturate(troughMask * (0.86h + trackDepth * 0.14h) + innerWallMask * 0.88h + bermMask * (0.68h + bankFactor * 0.24h));
+                half finalAlpha = saturate(coverage * outerFade * fadeA * _TrackOpacity);
                 return half4(lit, finalAlpha);
             }
             ENDHLSL

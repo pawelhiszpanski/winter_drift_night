@@ -134,7 +134,14 @@ namespace DriftGame.Vehicle
                     Vector3 sum = Vector3.zero;
                     for (int i = 0; i < centerPts.Count; i++) sum += centerPts[i];
                     sum /= centerPts.Count;
-                    screenCenter = sum + Vector3.up * 0.038f;
+
+                    Vector3 tmpR = Vector3.Cross(Vector3.up, -screenNormal).normalized;
+                    if (tmpR.x < 0f) tmpR = -tmpR;
+                    Vector3 tmpU = Vector3.Cross(-screenNormal, tmpR).normalized;
+                    if (tmpU.y < 0f) tmpU = -tmpU;
+
+                    // Slide cleanly along the slanted gauge glass plane up to the upper V-border of the speedo & tach rings!
+                    screenCenter = sum + tmpU * 0.075f;
                 }
                 break;
             }
@@ -145,8 +152,8 @@ namespace DriftGame.Vehicle
             if (uAxis.y < 0f) uAxis = -uAxis;
 
             Vector3 lift = screenNormal * 0.0032f;
-            float hw = 0.024f;
-            float hh = 0.008f;
+            float hw = 0.023f;
+            float hh = 0.0074f;
 
             var mesh = new Mesh { name = "BMW_ClusterTellTales_Mesh" };
             mesh.vertices = new[]
@@ -195,16 +202,16 @@ namespace DriftGame.Vehicle
                 ? transform.InverseTransformPoint(cockpit.cockpitEyeAnchor.position)
                 : new Vector3(-0.398f, 1.135f, -0.08f);
 
-            // Project cleanly in the lower windshield between the hood ridge (-5.9 deg) and road horizon (0 deg)!
-            Vector3 hudCenter = new Vector3(eyeLocal.x, eyeLocal.y - 0.022f, eyeLocal.z + 0.60f);
+            // Compact authentic BMW M5 F10 HUD tucked low right above the hood ridge (-5.9 deg)!
+            Vector3 hudCenter = new Vector3(eyeLocal.x, eyeLocal.y - 0.037f, eyeLocal.z + 0.60f);
             Vector3 hudNormal = (eyeLocal - hudCenter).normalized;
             Vector3 rAxis = Vector3.Cross(Vector3.up, -hudNormal).normalized;
             if (rAxis.x < 0f) rAxis = -rAxis;
             Vector3 uAxis = Vector3.Cross(-hudNormal, rAxis).normalized;
             if (uAxis.y < 0f) uAxis = -uAxis;
 
-            float hw = 0.074f;  // 14.8 cm optical projection width (~14 deg FOV, authentic BMW F10 HUD!)
-            float hh = 0.0324f; // 6.48 cm optical projection height (matches 512x224 exact aspect!)
+            float hw = 0.055f;  // 11.0 cm compact optical projection width
+            float hh = 0.0241f; // 4.82 cm compact optical projection height (exact 512x224 aspect!)
 
             var mesh = new Mesh { name = "BMW_Windshield_MViewHUD_Mesh" };
             mesh.vertices = new[]
