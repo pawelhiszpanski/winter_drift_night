@@ -175,15 +175,15 @@ namespace DriftGame.Vehicle
                 overlayList.Add(mr);
             }
 
-            // Very subtle, crisp local amber Point Light (never floods the road orange!)
+            // Microscopic local amber glint strictly around the lamp bezel (range < ground height -> ZERO ground spill!)
             var ptGo = new GameObject($"BMW_TurnSignalLight_{(isFront ? "F" : "R")}_{(isLeft ? "L" : "R")}");
             ptGo.transform.SetParent(transform, false);
-            ptGo.transform.localPosition = lightAnchorCarLocal + new Vector3(isLeft ? -0.07f : 0.07f, 0.0f, isFront ? 0.10f : -0.10f);
+            ptGo.transform.localPosition = lightAnchorCarLocal + new Vector3(isLeft ? -0.05f : 0.05f, 0.0f, isFront ? 0.08f : -0.08f);
             var pl = ptGo.AddComponent<Light>();
             pl.type = LightType.Point;
             pl.color = new Color(1.0f, 0.48f, 0.03f);
             pl.intensity = 0f;
-            pl.range = 1.85f;
+            pl.range = 0.62f;
             pl.shadows = LightShadows.None;
             pl.enabled = false;
             ptGo.AddComponent<UniversalAdditionalLightData>();
@@ -407,18 +407,18 @@ namespace DriftGame.Vehicle
             for (int i = 0; i < rightOverlayRenderers.Count; i++)
                 if (rightOverlayRenderers[i] != null) rightOverlayRenderers[i].enabled = rightOn;
 
-            // Subtle localized amber glint on nearby body/snow (never floods the road orange!)
+            // Microscopic bezel-only amber glint (zero orange spill onto the snowy ground!)
             for (int i = 0; i < leftPointLights.Count; i++)
             {
                 if (leftPointLights[i] == null) continue;
                 leftPointLights[i].enabled = leftOn;
-                leftPointLights[i].intensity = leftOn ? 0.24f : 0f;
+                leftPointLights[i].intensity = leftOn ? 0.03f : 0f;
             }
             for (int i = 0; i < rightPointLights.Count; i++)
             {
                 if (rightPointLights[i] == null) continue;
                 rightPointLights[i].enabled = rightOn;
-                rightPointLights[i].intensity = rightOn ? 0.24f : 0f;
+                rightPointLights[i].intensity = rightOn ? 0.03f : 0f;
             }
 
             // Pulse the modeled red Hazard Warning Triangle button on the center BMW dashboard in sync!
