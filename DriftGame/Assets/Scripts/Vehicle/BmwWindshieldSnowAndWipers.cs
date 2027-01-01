@@ -44,22 +44,22 @@ namespace DriftGame.Vehicle
         private readonly List<Material> sideGlassMats = new List<Material>(2);
         private Renderer[] wiperRenderers;
 
-        // Exact BMW M5 F10 overlapping wiper arc geometry calibrated directly from CockpitEyeAnchor perspective:
-        // - Left (driver) blade: straight strip parallel to left A-pillar all the way down to bottom cowl (inner=0.02),
-        //   arching high & wide across driver view (v ~ 0.82) and sweeping smoothly down toward center mirror!
-        // - Right (passenger) blade: blends seamlessly at center saddle (v ~ 0.64 under mirror) and loops cleanly
-        //   around the right side next to the hanging pine tree, leaving wide wet/snowy upper & right corners!
+        // Real-world 2012 BMW M5 F10 tandem wiper proportions (650mm driver / 450mm passenger blade):
+        // - Driver blade (pivot u=0.048, len=0.502, 2..83.5 deg): tracks parallel to the 84-deg tilted BMW A-pillar
+        //   leaving a slim ~4.5% left snowy margin and clearing a tall, wide forward view!
+        // - Passenger blade (pivot u=0.540, len=0.455, 2..122 deg): shifted right with expanded reach up under
+        //   the rear-view mirror and far across the passenger side, leaving the classic top-center V-notch & upper-right corner!
         private const float GlassAspectV = 0.52f;
-        private static readonly Vector2 LeftPivotUV = new Vector2(0.088f, -0.085f);
-        private static readonly Vector2 RightPivotUV = new Vector2(0.495f, -0.085f);
-        private const float LeftBladeLenUV = 0.468f;
-        private const float RightBladeLenUV = 0.382f;
+        private static readonly Vector2 LeftPivotUV = new Vector2(0.048f, -0.080f);
+        private static readonly Vector2 RightPivotUV = new Vector2(0.540f, -0.080f);
+        private const float LeftBladeLenUV = 0.502f;
+        private const float RightBladeLenUV = 0.455f;
         private const float LeftBladeInnerUV = 0.020f;
         private const float RightBladeInnerUV = 0.020f;
         private const float LeftStartDeg = 2f;
-        private const float LeftEndDeg = 87f;
+        private const float LeftEndDeg = 83.5f;
         private const float RightStartDeg = 2f;
-        private const float RightEndDeg = 114f;
+        private const float RightEndDeg = 122f;
 
         // 3D animated wiper transforms fitted onto the windshield surface
         private Transform leftWiperPivot;
@@ -317,8 +317,8 @@ namespace DriftGame.Vehicle
             Quaternion baseAlign = Quaternion.LookRotation(glassOutNormal, glassUpDir);
 
             // Match 3D wiper blade lengths 1:1 with the UV sweep radii so rubber tips trace the exact snow ridge!
-            float leftLenMeters = Mathf.Clamp(spanX * LeftBladeLenUV, 0.48f, 0.72f);
-            float rightLenMeters = Mathf.Clamp(spanX * RightBladeLenUV, 0.42f, 0.66f);
+            float leftLenMeters = Mathf.Clamp(spanX * LeftBladeLenUV, 0.50f, 0.76f);
+            float rightLenMeters = Mathf.Clamp(spanX * RightBladeLenUV, 0.46f, 0.70f);
 
             leftWiperPivot = CreateSingleWiperAssembly(wipersRoot.transform, "DriverWiperPivot", leftPivotLocal, baseAlign, leftLenMeters, wiperMat, rends);
             rightWiperPivot = CreateSingleWiperAssembly(wipersRoot.transform, "PassengerWiperPivot", rightPivotLocal, baseAlign, rightLenMeters, wiperMat, rends);

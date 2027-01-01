@@ -580,6 +580,12 @@ namespace DriftGame.Vehicle
                 && Mathf.Abs(RawSteerInput) < 0.12f
                 && Mathf.Abs(DriftAngleDeg) < 6.5f;
 
+            // BMW Auto-Hold static brake: when parked with no drive pedal pressed, hold car & all 4 wheels dead still
+            // on gentle slopes or crowned snow (releases instantaneously the frame W or S is pressed!)
+            bool hasDriveRequest = (!wantsReverse && CurrentGear > 0 && ThrottleInput > 0.02f && !ClutchPressed && !HandbrakeActive)
+                                || (wantsReverse && reverseInput > 0.02f && !ClutchPressed && !HandbrakeActive);
+            bool parkedAutoHold = groundedCount >= 2 && !hasDriveRequest && SpeedKmh < 2.2f && !IsFailedOffTrack;
+
             // 4. Pacejka Combined-Slip Winter Snow Tire Model + 4x Wheel-Spin Sub-Stepping
             float sumRearSpinRatio = 0f;
             float sumRearLatSlip = 0f;
@@ -685,8 +691,11 @@ namespace DriftGame.Vehicle
                     if (combinedSlip > 0.0005f)
                     {
                         float normGrip = EvaluateSnowPacejka(combinedSlip, w.isFront);
-                        // Winter snow paddle bite keeps longitudinal drive strong even under wheelspin while lateral drops cleanly!
-                        float longGrip = Mathf.Max(normGrip, w.isFront ? 0.80f : 0.78f);
+                        // Winter snow paddle bite keeps longitudinal drive strong PAST peak slip (> 1.0),
+                        // while smoothly approaching 0 at zero slip so un-driven front wheels NEVER chatter/spin when parked!
+                        float longGrip = combinedSlip > 1.0f
+                            ? Mathf.Max(normGrip, w.isFront ? 0.80f : 0.78f)
+                            : normGrip;
                         fLong = maxLongFriction * longGrip * (sx / combinedSlip);
                         fLat = -maxLatFriction * normGrip * (sy / combinedSlip);
                     }
@@ -734,6 +743,16 @@ namespace DriftGame.Vehicle
                     w.slipRatioLong = kappa;
                 }
 
+                // Keep un-driven front wheels smoothly locked to true ground rolling speed when not braking
+                // (prevents any sub-step spin jitter on front hubs while parked or crawling!)
+                if (w.isFront && serviceBrakeInput < 0.02f)
+                {
+                    float groundOmega = Mathf.Abs(vLong) < 0.06f ? 0f : (vLong / w.tireRadius);
+                    w.angularVel = Mathf.Lerp(w.angularVel, groundOmega, 1f - Mathf.Exp(-32f * dt));
+                    if (Mathf.Abs(w.angularVel) < 0.08f && Mathf.Abs(vLong) < 0.06f)
+                        w.angularVel = 0f;
+                }
+
                 float finalLongForce = accumLongForce / subSteps;
                 float finalLatForce = accumLatForce / subSteps;
 
@@ -741,10 +760,18 @@ namespace DriftGame.Vehicle
                 float rollDrag = Mathf.Sign(vLong) * Mathf.Min(Mathf.Abs(vLong) * 80f, w.normalLoad * 0.016f) + vLong * 3.0f;
                 finalLongForce -= rollDrag;
 
-                // Low-speed static parking hold so car never drifts sideways when stopped on crowned snow
+                // Low-speed static parking hold (BOTH longitudinal & lateral!) so car sits dead still when parked on slopes/snow
                 float speedBlend = Mathf.Clamp01(pointVel.magnitude / 1.9f);
-                float staticHoldLat = -vLat * (vehicleMass * 1.6f);
+                float staticHoldLat = -vLat * (vehicleMass * 1.8f);
                 finalLatForce = Mathf.Lerp(staticHoldLat, finalLatForce, speedBlend);
+
+                if (parkedAutoHold)
+                {
+                    float staticHoldLong = -vLong * (vehicleMass * 2.4f);
+                    finalLongForce = Mathf.Lerp(staticHoldLong, finalLongForce, Mathf.Clamp01(SpeedKmh / 2.2f));
+                    finalLatForce = -vLat * (vehicleMass * 2.4f);
+                    w.angularVel = Mathf.MoveTowards(w.angularVel, 0f, 40f * dt);
+                }
 
                 // Snowbank individual wheel drag (pulls/cushions whichever wheel enters a snowbank)
                 if (w.snowbankDepth > 0.01f)
@@ -775,6 +802,30 @@ namespace DriftGame.Vehicle
                 float lsdTransfer = omegaDiff * Mathf.Clamp01(lsdLockStiffness * dt);
                 wheels[2].angularVel -= lsdTransfer * 0.5f;
                 wheels[3].angularVel += lsdTransfer * 0.5f;
+            }
+
+            // 5b. Complete static zero-creep lock when Auto-Hold has brought the car to a full stop
+            if (parkedAutoHold && vel.magnitude < 0.22f && rb.angularVelocity.magnitude < 0.12f)
+            {
+                float dampFactor = Mathf.Exp(-18f * dt);
+                Vector3 v = rb.linearVelocity;
+                v.x *= dampFactor;
+                v.z *= dampFactor;
+                if (new Vector2(v.x, v.z).magnitude < 0.03f)
+                {
+                    v.x = 0f;
+                    v.z = 0f;
+                }
+                rb.linearVelocity = v;
+                rb.angularVelocity *= dampFactor;
+                if (rb.angularVelocity.magnitude < 0.02f)
+                    rb.angularVelocity = Vector3.zero;
+
+                for (int i = 0; i < wheels.Length; i++)
+                {
+                    if (wheels[i] != null && Mathf.Abs(wheels[i].angularVel) < 0.4f)
+                        wheels[i].angularVel = 0f;
+                }
             }
 
             // 6. Aerodynamic drag + subtle nonlinear spin-rate guard (ZERO turn-in fight, natural weighty drift feel!)
@@ -1110,10 +1161,13 @@ namespace DriftGame.Vehicle
 
                 if (w.spinPivot != null)
                 {
-                    // True simulated wheel angular velocity: visually spins fast under wheelspin & locks dead still on handbrake!
-                    float angularDegPerSec = w.angularVel * Mathf.Rad2Deg;
-                    w.spinAngleDeg = Mathf.Repeat(w.spinAngleDeg + angularDegPerSec * dt, 360f);
-                    w.spinPivot.localRotation = Quaternion.Euler(w.spinAngleDeg, 0f, 0f);
+                    // True simulated wheel angular velocity: visually spins fast under wheelspin & freezes dead still when parked!
+                    if (Mathf.Abs(w.angularVel) > 0.04f)
+                    {
+                        float angularDegPerSec = w.angularVel * Mathf.Rad2Deg;
+                        w.spinAngleDeg = Mathf.Repeat(w.spinAngleDeg + angularDegPerSec * dt, 360f);
+                        w.spinPivot.localRotation = Quaternion.Euler(w.spinAngleDeg, 0f, 0f);
+                    }
                 }
             }
         }

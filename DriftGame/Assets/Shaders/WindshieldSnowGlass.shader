@@ -14,8 +14,8 @@ Shader "DriftGame/WindshieldSnowGlass"
         _StreakOffset("Wet Streak Scroll", Float) = 0.0
         _SpeedNorm("Car Speed Normalized", Range(0.0, 1.0)) = 0.0
         _HeadlightGlow("Forward Headlight Scatter", Range(0.0, 2.0)) = 0.68
-        _LeftWiperParams("Left Wiper (px, py, rMax, endRad)", Vector) = (0.088, -0.085, 0.468, 1.518)
-        _RightWiperParams("Right Wiper (px, py, rMax, endRad)", Vector) = (0.495, -0.085, 0.382, 1.990)
+        _LeftWiperParams("Left Wiper (px, py, rMax, endRad)", Vector) = (0.048, -0.080, 0.502, 1.457)
+        _RightWiperParams("Right Wiper (px, py, rMax, endRad)", Vector) = (0.540, -0.080, 0.455, 2.129)
         _WiperStreakStrength("Concentric Wiper Micro-Streak Visibility", Range(0.0, 1.0)) = 0.42
     }
 
